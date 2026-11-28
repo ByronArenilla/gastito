@@ -8,7 +8,7 @@ o a través de `today()`, nunca importarlo con `from app.dates import now`.
 
 import calendar
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -186,6 +186,71 @@ class Cycle:
 
 
 CALENDAR = Cycle()
+
+
+# Días mínimos de un mes al mover su fecha de inicio: con menos, el mes
+# anterior o el nuevo quedarían casi vacíos.
+MIN_MONTH_DAYS = 7
+
+
+@dataclass(frozen=True)
+class MonthCalendar(Cycle):
+    """El ciclo del espacio con la fecha de inicio que se eligió en algunos
+    meses (`starts`, de periodo a día). Un mes sin fecha elegida empieza el
+    día de pago. Así cada mes puede empezar cuando de verdad se cerró el
+    anterior: con pago el 26, diciembre puede empezar el 30 de noviembre si
+    ese mes se planeó el 30.
+    """
+
+    starts: dict[str, date] = field(default_factory=dict, compare=False, hash=False)
+
+    def suggested_start(self, period: str) -> date:
+        """El inicio por el día de pago, sin la fecha elegida."""
+        return Cycle.bounds(self, period)[0]
+
+    def start_of(self, period: str) -> date:
+        return self.starts.get(period) or self.suggested_start(period)
+
+    def bounds(self, period: str) -> tuple[date, date]:
+        period_bounds(period)  # Valida el formato.
+        return self.start_of(period), self.start_of(shift_period(period, 1))
+
+    def period_of(self, day: date) -> str:
+        """El mes al que pertenece un día. Una fecha elegida mueve el corte
+        unos días, así que basta con mirar los meses vecinos."""
+        period = Cycle.period_of(self, day)
+        for _ in range(3):
+            start, end = self.bounds(period)
+            if day < start:
+                period = previous_period(period)
+            elif day >= end:
+                period = shift_period(period, 1)
+            else:
+                break
+        return period
+
+    def check_start(self, period: str, starts_on: date) -> None:
+        """Lanza `ValueError` con el porqué si `period` no puede empezar en
+        `starts_on`: debe caer entre el día 1 del mes anterior y el último de
+        su mes, y dejar al menos `MIN_MONTH_DAYS` días a este mes y al
+        anterior."""
+        _, month_end = period_bounds(period)
+        previous_start = self.start_of(previous_period(period))
+        next_start = self.start_of(shift_period(period, 1))
+        earliest = max(
+            period_bounds(previous_period(period))[0],
+            previous_start + timedelta(days=MIN_MONTH_DAYS),
+        )
+        latest = min(
+            month_end - timedelta(days=1),
+            next_start - timedelta(days=MIN_MONTH_DAYS),
+        )
+        if not earliest <= starts_on <= latest:
+            raise ValueError(
+                f"Los gastos pueden empezar a contar en {month_label(period)} "
+                f"entre el {earliest.day} de {MONTH_NAMES[earliest.month - 1]} "
+                f"y el {latest.day} de {MONTH_NAMES[latest.month - 1]}."
+            )
 
 
 def half_days_apart(first: int, second: int) -> int:

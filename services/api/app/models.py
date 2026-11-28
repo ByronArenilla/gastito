@@ -20,9 +20,15 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.engine.interfaces import Dialect
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, validates
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column,
+    relationship,
+    validates,
+)
 
-from app.dates import Cycle
+from app.dates import MonthCalendar, period_of
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -136,10 +142,39 @@ class Space(Base):
     # Día en que empieza la segunda quincena; nulo si el espacio planea por
     # mes. Con él, cada ingreso y cada rubro va en una de las dos quincenas.
     second_half_day: Mapped[int | None] = mapped_column(SmallInteger)
+    # Los meses que empiezan en una fecha elegida y no en el día de pago.
+    # `passive_deletes`: al borrar el espacio los borra la base (CASCADE).
+    month_starts: Mapped[list["MonthStart"]] = relationship(passive_deletes=True)
 
     @property
-    def cycle(self) -> Cycle:
-        return Cycle(self.cycle_day or 1, self.second_half_day)
+    def cycle(self) -> MonthCalendar:
+        """Los meses del espacio: del día de pago, salvo los que tienen una
+        fecha de inicio elegida."""
+        return MonthCalendar(
+            self.cycle_day or 1,
+            self.second_half_day,
+            {period_of(row.period_start): row.starts_on for row in self.month_starts},
+        )
+
+
+class MonthStart(Base):
+    """Fecha en que empieza un mes del espacio cuando no es el día de pago:
+    el día en que de verdad se cerró el mes anterior. El mes anterior
+    termina el día antes."""
+
+    __tablename__ = "month_starts"
+    __table_args__ = (
+        UniqueConstraint("space_id", "period_start", name="uq_month_starts_period"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    space_id: Mapped[int] = mapped_column(ForeignKey("spaces.id", ondelete="CASCADE"))
+    # El mes, como en los rubros: su día 1.
+    period_start: Mapped[date] = mapped_column(Date)
+    starts_on: Mapped[date] = mapped_column(Date)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utc_now, onupdate=utc_now
+    )
 
 
 def month_start_of(context: DefaultExecutionContext) -> date:

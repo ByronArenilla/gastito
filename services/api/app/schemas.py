@@ -136,6 +136,55 @@ class SpaceOut(BaseModel):
     second_half_day: int | None = None
 
 
+class MonthOut(BaseModel):
+    """Cuándo empieza y termina un mes del espacio."""
+
+    period: str
+    starts_on: date
+    # El último día del mes, incluido.
+    ends_on: date
+    # El inicio por el día de pago; `chosen` dice si se eligió otra fecha.
+    suggested_starts_on: date
+    chosen: bool
+    previous_period: str
+
+
+class MonthStartIn(BaseModel):
+    # Mismo formato que la fecha de un gasto.
+    starts_on: Annotated[date, BeforeValidator(lambda value: parse_spent_on(value))]
+
+
+class MovingExpenseOut(BaseModel):
+    id: int
+    spent_on: date
+    amount: int
+    # La descripción del gasto o, sin ella, su categoría.
+    name: str
+
+
+class MonthStartPreviewOut(BaseModel):
+    """Qué cambia de mes si el mes empieza en `starts_on`."""
+
+    period: str
+    starts_on: date
+    previous_ends_on: date
+    # Los gastos pasan de `source` a `target`.
+    source: str
+    target: str
+    # Sin rubro: cambian de mes.
+    moving: list[MovingExpenseOut]
+    # Con rubro: se quedan en el mes de su rubro.
+    kept: list[MovingExpenseOut]
+    # Lo retirado del ahorro en esos días, que también cambia de mes.
+    moving_withdrawals: int
+
+
+class MonthStartOut(BaseModel):
+    month: MonthOut
+    # Cuántos gastos y retiros cambiaron de mes.
+    moved: int
+
+
 def check_pay_day(value: object) -> object:
     if value is None:
         return value

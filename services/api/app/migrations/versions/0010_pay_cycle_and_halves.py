@@ -9,6 +9,8 @@ Anterior: 0009
 - `expenses.period_start` y `savings_withdrawals.period_start`: el mes en
   que cuenta cada fila. Se rellena con el día 1 del mes de su fecha, que es
   justo el mes en que contaba hasta ahora: ningún resumen cambia.
+- `month_starts`: la fecha en que empieza un mes cuando no es el día de
+  pago (el día en que de verdad se cerró el anterior). Nace vacía.
 """
 
 from collections.abc import Sequence
@@ -64,6 +66,22 @@ def upgrade() -> None:
         op.create_index(
             f"ix_{table}_space_id_period_start", table, ["space_id", "period_start"]
         )
+
+    # Los meses que empiezan en una fecha elegida: ninguno al migrar.
+    op.create_table(
+        "month_starts",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column(
+            "space_id",
+            sa.Integer(),
+            sa.ForeignKey("spaces.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("period_start", sa.Date(), nullable=False),
+        sa.Column("starts_on", sa.Date(), nullable=False),
+        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.UniqueConstraint("space_id", "period_start", name="uq_month_starts_period"),
+    )
 
 
 def downgrade() -> None:

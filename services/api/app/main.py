@@ -17,6 +17,7 @@ from app.routers import (
     expenses,
     incomes,
     invitations,
+    months,
     plan,
     prepayments,
     reports,
@@ -54,6 +55,7 @@ app.include_router(email.router)
 app.include_router(expenses.router)
 app.include_router(incomes.router)
 app.include_router(invitations.router)
+app.include_router(months.router)
 app.include_router(plan.router)
 app.include_router(prepayments.router)
 app.include_router(reports.router)
