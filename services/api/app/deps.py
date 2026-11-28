@@ -110,15 +110,18 @@ INVALID_PERIOD = HTTPException(
 )
 
 
-def requested_period(period: str | None = None) -> str:
-    """Periodo `?period=YYYY-MM` de la consulta, por defecto el actual en `TZ`.
+def requested_period(
+    space: Annotated[Space, Depends(member_space)], period: str | None = None
+) -> str:
+    """Periodo `?period=YYYY-MM` de la consulta, por defecto el actual en `TZ`
+    con el día de pago del espacio.
 
     La comparten el listado de gastos (RF-10 y RF-11 de la 003) y el resumen
     (RF-15 de la 004), así que un periodo mal escrito recibe en las dos el
     mismo `422`.
     """
     if period is None:
-        return dates.period_of(dates.today())
+        return space.cycle.current()
     try:
         dates.period_bounds(period)
     except ValueError:
@@ -138,11 +141,13 @@ INVALID_WINDOW = HTTPException(
 WINDOWS = {"1": 1, "3": 3, "6": 6, "12": 12}
 
 
-def requested_report_period(period: str | None = None) -> str:
+def requested_report_period(
+    space: Annotated[Space, Depends(member_space)], period: str | None = None
+) -> str:
     """Mes `?period=YYYY-MM` de los reportes, por defecto el anterior al
     actual en `TZ`. Solo un mes ya cerrado (RF-3): el actual está a medias y
     lo muestra "Este mes"."""
-    current = dates.period_of(dates.today())
+    current = space.cycle.current()
     if period is None:
         return dates.previous_period(current)
     try:

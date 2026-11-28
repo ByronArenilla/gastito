@@ -15,9 +15,9 @@ from sqlalchemy.orm import Session
 from app import dates
 from app.db import get_db
 from app.debts import purchase_prepayments, purchase_schedule
-from app.deps import current_user
+from app.deps import current_user, member_space
 from app.installments import Installment, prepayment_limit
-from app.models import Expense, Prepayment, User
+from app.models import Expense, Prepayment, Space, User
 from app.routers.expenses import space_expense
 from app.schemas import (
     InstallmentOut,
@@ -94,6 +94,7 @@ def months_message(schedule: list[Installment], after: str | None) -> str:
 def create_prepayment(
     data: PrepaymentIn,
     expense: Annotated[Expense, Depends(space_expense)],
+    space: Annotated[Space, Depends(member_space)],
     user: Annotated[User, Depends(current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> PrepaymentCreatedOut:
@@ -110,6 +111,7 @@ def create_prepayment(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Solo se abona a una compra con tarjeta.",
         )
+    data.period = data.period or space.cycle.current()
     db.execute(select(Expense.id).where(Expense.id == expense.id).with_for_update())
 
     previous = purchase_prepayments(db, expense)

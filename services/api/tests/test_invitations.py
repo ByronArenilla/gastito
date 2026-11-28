@@ -165,7 +165,12 @@ def test_redeeming_makes_the_user_a_member(
     response = client.post(f"/invitations/{token}/redeem", headers=bea)
 
     assert response.status_code == 200
-    assert response.json() == {"id": space_id, "name": "Casa"}
+    assert response.json() == {
+        "id": space_id,
+        "name": "Casa",
+        "cycle_day": 1,
+        "second_half_day": None,
+    }
     assert space_names(client, bea) == ["Espacio de Bea", "Casa"]
     row = invitation(engine, token)
     assert row.used_at is not None

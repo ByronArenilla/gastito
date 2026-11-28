@@ -50,6 +50,7 @@ def test_creating_an_income_returns_it(client: TestClient, ana) -> None:
         "period": "2026-11",
         "name": "Salario",
         "amount": 5000000,
+        "half": 1,
     }
 
 

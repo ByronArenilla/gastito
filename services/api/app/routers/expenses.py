@@ -2,7 +2,8 @@
 los últimos registrados (spec 006), el rubro de cada gasto (spec 008) y las
 compras con tarjeta (spec 009).
 
-Un gasto planeado lleva un rubro de su mismo mes y la categoría de ese rubro;
+Un gasto planeado lleva un rubro de su mes (o del siguiente, si ya se había
+planeado allá) y la categoría de ese rubro;
 uno no planeado, solo su categoría (decisiones 5, 6 y 13 de la 008). Una
 compra con tarjeta lleva tarjeta, cuotas, descripción y categoría, nunca
 rubro, y guarda el mes de pago de su primera cuota (decisiones 2, 13 y 26 de
@@ -114,17 +115,31 @@ def item_in_space(db: Session, space_id: int, item_id: int) -> BudgetItem:
     return item
 
 
-def check_same_month(item: BudgetItem, spent_on: date) -> None:
-    """Un gasto solo va en un rubro de su mismo mes (RF-19, decisión 6)."""
+def check_same_month(item: BudgetItem, spent_on: date, space: Space) -> None:
+    """Un gasto va en un rubro del mes de su fecha, con el día de pago del
+    espacio (RF-19, decisión 6), o del mes siguiente: con pago el 25, un
+    gasto del 20 de noviembre que ya estaba en el plan de diciembre cuenta en
+    diciembre."""
     item_period = dates.period_of(item.period_start)
-    expense_period = dates.period_of(spent_on)
-    if item_period != expense_period:
+    expense_period = space.cycle.period_of(spent_on)
+    following = dates.shift_period(expense_period, 1)
+    if item_period not in (expense_period, following):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"El rubro «{item.name}» es de {item_period} y el gasto es de "
-            f"{expense_period}. Elige un rubro de {expense_period} o regístralo "
-            "como no planeado.",
+            f"{expense_period}. Elige un rubro de {expense_period} o de "
+            f"{following}, o regístralo como no planeado.",
         )
+
+
+def expense_period_start(
+    db: Session, space: Space, spent_on: date, item_id: int | None
+) -> date:
+    """Día 1 del mes en que cuenta el gasto: el de su rubro, si tiene, o el
+    de su fecha con el día de pago del espacio."""
+    if item_id is not None:
+        return db.get_one(BudgetItem, item_id).period_start
+    return dates.period_bounds(space.cycle.period_of(spent_on))[0]
 
 
 def commit_or_missing_item(db: Session) -> None:
@@ -180,13 +195,13 @@ def create_expense(
     due_start = None
     if data.card_id is not None:
         card = usable_card(db, space.id, data.card_id)
-        due_start = first_due_start(card, data.spent_on)
+        due_start = first_due_start(card, data.spent_on, space)
     # Un gasto del mes con tarjeta (spec 010) va en un rubro o una categoría
     # como un débito; una deuda, que `ExpenseIn` ya dejó sin rubro, en su
     # categoría.
     if data.budget_item_id is not None:
         item = item_in_space(db, space.id, data.budget_item_id)
-        check_same_month(item, data.spent_on)
+        check_same_month(item, data.spent_on, space)
         category_id = item.category_id
     else:
         category_id = usable_category(db, space.id, data.category_id).id
@@ -196,6 +211,9 @@ def create_expense(
         **data.model_dump(exclude={"category_id"}),
         category_id=category_id,
         first_due_start=due_start,
+        period_start=expense_period_start(
+            db, space, data.spent_on, data.budget_item_id
+        ),
         space_id=space.id,
         created_by=user.id,
     )
@@ -210,18 +228,17 @@ def list_expenses(
     db: Annotated[Session, Depends(get_db)],
     period: Annotated[str, Depends(requested_period)],
 ) -> list[ExpenseOut]:
-    """Gastos del espacio en el periodo `YYYY-MM`, por defecto el actual en
-    `TZ` (RF-9, RF-10). Del día más reciente al más antiguo y, a igual día,
-    del registrado después al registrado antes (decisión 5)."""
+    """Gastos del espacio que cuentan en el periodo `YYYY-MM`, por defecto el
+    actual en `TZ` (RF-9, RF-10). Del día más reciente al más antiguo y, a
+    igual día, del registrado después al registrado antes (decisión 5)."""
     # `requested_period` ya validó el periodo o puso el actual.
-    start, end = dates.period_bounds(period)
+    start, _ = dates.period_bounds(period)
 
     expenses = db.scalars(
         select(Expense)
         .where(
             Expense.space_id == space.id,
-            Expense.spent_on >= start,
-            Expense.spent_on < end,
+            Expense.period_start == start,
         )
         .order_by(Expense.spent_on.desc(), Expense.id.desc())
     )
@@ -256,7 +273,7 @@ def read_expense(expense: Annotated[Expense, Depends(space_expense)]) -> Expense
     return ExpenseOut.model_validate(expense)
 
 
-def item_changes(db: Session, expense: Expense, changes: dict) -> dict:
+def item_changes(db: Session, expense: Expense, changes: dict, space: Space) -> dict:
     """Rubro y categoría que tendrá el gasto tras la edición, con las reglas
     del plan 008 ("Editar un gasto"). Valida todo antes de que la ruta
     escriba nada (RF-19, RF-21, RF-41).
@@ -268,7 +285,7 @@ def item_changes(db: Session, expense: Expense, changes: dict) -> dict:
         if "category_id" in changes:
             raise EXACTLY_ONE
         item = item_in_space(db, expense.space_id, changes["budget_item_id"])
-        check_same_month(item, spent_on)
+        check_same_month(item, spent_on, space)
         return {"category_id": item.category_id}
 
     if "budget_item_id" in changes:
@@ -287,7 +304,8 @@ def item_changes(db: Session, expense: Expense, changes: dict) -> dict:
                 "Para cambiarla, quítale el rubro.",
             )
         # 5: cambiar la fecha no puede sacarlo del mes de su rubro.
-        check_same_month(item, spent_on)
+        if "spent_on" in changes:
+            check_same_month(item, spent_on, space)
         return {}
 
     if "category_id" in changes:
@@ -295,7 +313,7 @@ def item_changes(db: Session, expense: Expense, changes: dict) -> dict:
     return {}
 
 
-def payment_changes(db: Session, expense: Expense, changes: dict) -> dict:
+def payment_changes(db: Session, expense: Expense, changes: dict, space: Space) -> dict:
     """Tipo de pago, tarjeta, cuotas, rubro y categoría que tendrá el gasto
     tras la edición (plan 009, "Editar un gasto"). Valida todo antes de que
     la ruta escriba nada y devuelve los campos que hay que cambiar además de
@@ -308,7 +326,7 @@ def payment_changes(db: Session, expense: Expense, changes: dict) -> dict:
         # 2: a débito no hay tarjeta; si la tenía, se le quita.
         if sends_card:
             raise DEBIT_WITHOUT_CARD
-        extra = item_changes(db, expense, changes)
+        extra = item_changes(db, expense, changes, space)
         if expense.card_id is not None:
             extra |= {
                 "card_id": None,
@@ -323,7 +341,7 @@ def payment_changes(db: Session, expense: Expense, changes: dict) -> dict:
         # 4: a crédito sin tarjeta solo sigue un gasto de antes de la 009 que
         # ya lo era; se edita con las reglas de la 008 (RF-17, decisión 8).
         if expense.payment_type == "credit" and expense.card_id is None:
-            return item_changes(db, expense, changes)
+            return item_changes(db, expense, changes, space)
         raise CARD_REQUIRED
 
     # 3: queda como compra con tarjeta: deuda o gasto del mes (spec 010).
@@ -356,12 +374,12 @@ def payment_changes(db: Session, expense: Expense, changes: dict) -> dict:
             usable_category(db, expense.space_id, changes["category_id"])
     else:
         # Gasto del mes: las reglas de rubro o categoría de la 008 (RF-2).
-        extra |= item_changes(db, expense, changes)
+        extra |= item_changes(db, expense, changes, space)
     # 5: el mes de pago se recalcula con los días actuales de la tarjeta solo
     # si cambia algo que lo mueve, o si el gasto pasa a ser compra con tarjeta.
     if expense.card_id is None or any(field in changes for field in DUE_FIELDS):
         spent_on = changes.get("spent_on", expense.spent_on)
-        extra["first_due_start"] = first_due_start(card, spent_on)
+        extra["first_due_start"] = first_due_start(card, spent_on, space)
     return extra
 
 
@@ -369,6 +387,7 @@ def payment_changes(db: Session, expense: Expense, changes: dict) -> dict:
 def update_expense(
     data: ExpensePatch,
     expense: Annotated[Expense, Depends(space_expense)],
+    space: Annotated[Space, Depends(member_space)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ExpenseOut:
     """Cambia solo los campos enviados, con las mismas validaciones que al
@@ -381,7 +400,16 @@ def update_expense(
     # demás dejaría abonos calculados sobre otra compra (RF-16).
     if changes.keys() - EDITABLE_WITH_PREPAYMENTS and has_prepayments(db, expense):
         raise HAS_PREPAYMENTS
-    changes.update(payment_changes(db, expense, changes))
+    changes.update(payment_changes(db, expense, changes, space))
+    # El mes en que cuenta solo se recalcula si cambia la fecha o el rubro:
+    # si el espacio cambió su día de pago, lo demás no lo mueve de mes.
+    if "spent_on" in changes or "budget_item_id" in changes:
+        changes["period_start"] = expense_period_start(
+            db,
+            space,
+            changes.get("spent_on", expense.spent_on),
+            changes.get("budget_item_id", expense.budget_item_id),
+        )
     # La categoría nueva, enviada o la del rubro elegido, no puede ser Ahorro.
     # Un gasto de Ahorro de antes de la decisión 29 sigue editándose mientras
     # no se le cambie la categoría.

@@ -253,6 +253,8 @@ def test_expense_out_has_exactly_the_planned_fields() -> None:
         "is_debt",
         # Spec 033: con rubro, no planeado o deuda de tarjeta.
         "kind",
+        # El mes en que cuenta, con el día de pago del espacio.
+        "period",
     }
 
 
@@ -1136,7 +1138,7 @@ def test_both_or_neither_is_rejected(plan: Plan, engine: Engine, fields: dict) -
 
 def test_an_item_of_another_month_is_rejected(plan: Plan, engine: Engine) -> None:
     # RF-19, criterio 4: un gasto del 3 de octubre no va a un rubro de
-    # septiembre.
+    # septiembre. Sí iría a uno de noviembre, el mes siguiente.
     response = plan.register(
         budget_item_id=plan.mercado_septiembre["id"], spent_on="2026-10-03"
     )
@@ -1144,7 +1146,7 @@ def test_an_item_of_another_month_is_rejected(plan: Plan, engine: Engine) -> Non
     assert response.status_code == 422
     assert response.json()["detail"] == (
         "El rubro «Mercado» es de 2026-09 y el gasto es de 2026-10. Elige un rubro "
-        "de 2026-10 o regístralo como no planeado."
+        "de 2026-10 o de 2026-11, o regístralo como no planeado."
     )
     assert count_expenses(engine) == 0
 
@@ -1191,10 +1193,12 @@ def test_moving_a_planned_expense_to_another_month_is_rejected(plan: Plan) -> No
         budget_item_id=plan.mercado["id"], spent_on="2026-10-15"
     ).json()
 
-    response = plan.patch(expense["id"], {"spent_on": "2026-09-30"})
+    # Octubre es el mes siguiente a septiembre: un gasto del 30 de septiembre
+    # puede ir en un rubro de octubre. Al 31 de agosto, ya no.
+    response = plan.patch(expense["id"], {"spent_on": "2026-08-31"})
 
     assert response.status_code == 422
-    assert "es de 2026-10 y el gasto es de 2026-09" in response.json()["detail"]
+    assert "es de 2026-10 y el gasto es de 2026-08" in response.json()["detail"]
 
 
 def test_moving_month_and_item_together_is_accepted(plan: Plan) -> None:

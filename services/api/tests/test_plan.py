@@ -97,6 +97,7 @@ def test_the_summary_of_october_end_to_end(ana: Space) -> None:
             "planned": 800_000,
             "spent": 812_000,
             "remaining": -12_000,
+            "half": 1,
         }
     ]
     assert [row["name"] for row in summary["categories"]] == list(ana.categories)

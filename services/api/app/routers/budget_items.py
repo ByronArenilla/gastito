@@ -88,8 +88,9 @@ def create_budget_item(
     """Crea un rubro en el mes `period`; cualquier miembro puede (RF-1). La
     categoría debe ser del espacio y estar activa (RF-5, RF-41)."""
     usable_category(db, space.id, data.category_id)
-    # El día 1 del mes: `period` ya viene validado por `BudgetItemIn`.
-    period_start, _ = dates.period_bounds(data.period)
+    # El día 1 del mes: `period` ya viene validado por `BudgetItemIn`; sin él,
+    # el mes actual con el día de pago del espacio.
+    period_start, _ = dates.period_bounds(data.period or space.cycle.current())
     if stored := stored_name(db, BudgetItem, space.id, period_start, data.name):
         raise duplicate(stored, period_start)
 
@@ -99,6 +100,7 @@ def create_budget_item(
         name=data.name,
         category_id=data.category_id,
         amount=data.amount,
+        half=data.half,
     )
     db.add(item)
     commit_or_duplicate(db, item, data.name)

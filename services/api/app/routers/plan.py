@@ -42,6 +42,7 @@ def copy_plan(
     """Copia al mes `period` (por defecto el actual) el plan del mes anterior,
     sin los rubros de categorías eliminadas (RF-13). Nunca mezcla ni
     reemplaza un plan que ya existe (RF-14)."""
+    data.period = data.period or space.cycle.current()
     try:
         skipped = copy_previous_plan(db, space.id, data.period)
     except PlanNotEmpty:

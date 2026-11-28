@@ -8,7 +8,8 @@ o a través de `today()`, nunca importarlo con `from app.dates import now`.
 
 import calendar
 import re
-from datetime import UTC, date, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.config import settings
@@ -81,13 +82,17 @@ def _next_month(day: date) -> tuple[int, int]:
     return (day.year + 1, 1) if day.month == 12 else (day.year, day.month + 1)
 
 
-def first_due_period(spent_on: date, cutoff_day: int, due_day: int) -> str:
+def first_due_period(
+    spent_on: date, cutoff_day: int, due_day: int, cycle: "Cycle | None" = None
+) -> str:
     """Mes de pago de la primera cuota de una compra con tarjeta (spec 009,
     decisión 12, RF-13).
 
     La compra entra en el primer corte en su fecha o después (una compra el
     mismo día de corte entra en ese corte), y se paga en el primer día límite
-    estrictamente después de ese corte.
+    estrictamente después de ese corte. El mes es el ciclo del espacio en que
+    cae ese día límite: con pago el 25, un límite el 28 de noviembre se paga
+    con la plata de diciembre.
     """
     cutoff = _day_in_month(spent_on.year, spent_on.month, cutoff_day)
     if cutoff < spent_on:
@@ -96,7 +101,98 @@ def first_due_period(spent_on: date, cutoff_day: int, due_day: int) -> str:
     due = _day_in_month(cutoff.year, cutoff.month, due_day)
     if due <= cutoff:
         due = _day_in_month(*_next_month(cutoff), due_day)
-    return period_of(due)
+    return (cycle or CALENDAR).period_of(due)
+
+
+def first_day_numbered(start: date, day: int) -> date:
+    """El primer día igual o posterior a `start` con número `day` (o el último
+    del mes si no lo tiene): desde el 25 nov, el día 5 es el 5 dic."""
+    candidate = _day_in_month(start.year, start.month, day)
+    if candidate < start:
+        candidate = _day_in_month(*_next_month(start), day)
+    return candidate
+
+
+def _previous_month(year: int, month: int) -> tuple[int, int]:
+    return (year - 1, 12) if month == 1 else (year, month - 1)
+
+
+# Hasta este día de pago, el ciclo se llama como el mes en que empieza; desde
+# el siguiente, como el mes en que termina: así se llama como el mes que
+# tiene más días del ciclo (pago el 25: del 25 oct al 24 nov es noviembre).
+LAST_DAY_NAMED_BY_START = 15
+
+# Días mínimos entre los dos pagos de una quincena: con menos, una de las dos
+# quincenas quedaría casi vacía.
+MIN_HALF_DAYS = 10
+
+
+@dataclass(frozen=True)
+class Cycle:
+    """Ciclo del mes de un espacio: de un día de pago al siguiente.
+
+    `day` es el día en que empieza el mes (1 es el mes calendario). Con
+    `second_day`, el mes se parte en dos quincenas y la segunda empieza ese
+    día. Un día que el mes no tiene (31 en abril) es su último día, como en
+    las tarjetas (decisión 12 de la 009).
+
+    El periodo sigue siendo `YYYY-MM`: es el nombre del ciclo, no sus días.
+    """
+
+    day: int = 1
+    second_day: int | None = None
+
+    def bounds(self, period: str) -> tuple[date, date]:
+        """Primer día del ciclo y primer día del siguiente (se filtra con
+        `start <= día < end`). Lanza `ValueError` si `period` no es un mes."""
+        month_start, _ = period_bounds(period)
+        year, month = month_start.year, month_start.month
+        if self.day > LAST_DAY_NAMED_BY_START:
+            year, month = _previous_month(year, month)
+        start = _day_in_month(year, month, self.day)
+        end = _day_in_month(*_next_month(date(year, month, 1)), self.day)
+        return start, end
+
+    def period_of(self, day: date) -> str:
+        """El ciclo al que pertenece un día. Un ciclo dura cerca de un mes,
+        así que está a lo sumo a un mes del mes calendario del día."""
+        period = period_of(day)
+        start, end = self.bounds(period)
+        if day < start:
+            return previous_period(period)
+        if day >= end:
+            return shift_period(period, 1)
+        return period
+
+    def current(self) -> str:
+        """El ciclo de hoy en `TZ`."""
+        return self.period_of(today())
+
+    def half_start(self, period: str) -> date | None:
+        """Primer día de la segunda quincena del ciclo; `None` si es mensual."""
+        if self.second_day is None:
+            return None
+        start, end = self.bounds(period)
+        candidate = _day_in_month(start.year, start.month, self.second_day)
+        if candidate <= start:
+            candidate = _day_in_month(*_next_month(start), self.second_day)
+        # Con los días ya validados no pasa; es una defensa por si acaso.
+        return min(candidate, end - timedelta(days=1))
+
+    def half_of(self, period: str, day: date) -> int:
+        """1 o 2: la quincena del ciclo en que cae `day`. Mensual, siempre 1."""
+        second = self.half_start(period)
+        return 2 if second is not None and day >= second else 1
+
+
+CALENDAR = Cycle()
+
+
+def half_days_apart(first: int, second: int) -> int:
+    """Días entre dos días de pago, contando por el lado más corto del mes:
+    el 25 y el 10 están a 15 días; el 30 y el 2, a 3."""
+    gap = abs(first - second)
+    return min(gap, 31 - gap)
 
 
 MONTH_NAMES = (

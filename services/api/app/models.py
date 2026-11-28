@@ -18,8 +18,11 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
 )
+from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, validates
+
+from app.dates import Cycle
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -116,10 +119,35 @@ class EmailToken(Base):
 
 class Space(Base):
     __tablename__ = "spaces"
+    __table_args__ = (
+        CheckConstraint("cycle_day BETWEEN 1 AND 31", name="ck_spaces_cycle_day"),
+        CheckConstraint(
+            "second_half_day IS NULL OR second_half_day BETWEEN 1 AND 31",
+            name="ck_spaces_second_half_day",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    # Día de pago: el mes del espacio va de ese día al mismo día del mes
+    # siguiente. 1 es el mes calendario (migración 0010).
+    cycle_day: Mapped[int] = mapped_column(SmallInteger, default=1, server_default="1")
+    # Día en que empieza la segunda quincena; nulo si el espacio planea por
+    # mes. Con él, cada ingreso y cada rubro va en una de las dos quincenas.
+    second_half_day: Mapped[int | None] = mapped_column(SmallInteger)
+
+    @property
+    def cycle(self) -> Cycle:
+        return Cycle(self.cycle_day or 1, self.second_half_day)
+
+
+def month_start_of(context: DefaultExecutionContext) -> date:
+    """Valor por defecto de `period_start` en un gasto o un retiro: el día 1
+    del mes calendario de su fecha. Las rutas siempre lo calculan con el
+    ciclo del espacio; esto solo cubre las filas creadas a mano."""
+    spent_on: date = context.get_current_parameters()["spent_on"]
+    return spent_on.replace(day=1)
 
 
 class Membership(Base):
@@ -234,6 +262,8 @@ class Expense(Base):
         # El listado filtra por espacio y periodo (RF-9), igual que el
         # resumen de la spec 004.
         Index("ix_expenses_space_id_spent_on", "space_id", "spent_on"),
+        # El listado y el resumen filtran por el mes en que cuenta el gasto.
+        Index("ix_expenses_space_id_period_start", "space_id", "period_start"),
         # Para cambiar o soltar los gastos de un rubro (RF-7, RF-8 de la
         # 008). PostgreSQL no indexa solas las claves foráneas.
         Index("ix_expenses_budget_item_id", "budget_item_id"),
@@ -275,6 +305,11 @@ class Expense(Base):
     payment_type: Mapped[str] = mapped_column(String(6))
     # Día calendario sin hora ni zona: "hoy" se calcula en `TZ` (ADR 0007).
     spent_on: Mapped[date] = mapped_column(Date)
+    # Día 1 del mes (periodo) en que cuenta el gasto, como `period_start` de
+    # los rubros. Sale de la fecha y del ciclo del espacio, o del rubro si
+    # se adelantó al plan del mes siguiente. Se guarda: si el espacio cambia
+    # su día de pago, lo ya registrado no cambia de mes (migración 0010).
+    period_start: Mapped[date] = mapped_column(Date, default=month_start_of)
     description: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
     # Compra con tarjeta (spec 009): tarjeta, número de cuotas y mes de pago de
@@ -311,6 +346,7 @@ class BudgetItem(Base):
     __tablename__ = "budget_items"
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_budget_items_amount_positive"),
+        CheckConstraint("half IN (1, 2)", name="ck_budget_items_half"),
         # Dos rubros del mismo mes no se llaman igual, aunque lleguen dos
         # peticiones o dos copias a la vez (RF-3, RF-14). Su índice, que
         # empieza por espacio y mes, sirve también para leer el plan del mes.
@@ -331,6 +367,9 @@ class BudgetItem(Base):
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
     amount: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    # Quincena del rubro (1 o 2). Solo cuenta si el espacio planea por
+    # quincenas; si no, es 1 y nadie la mira.
+    half: Mapped[int] = mapped_column(SmallInteger, default=1, server_default="1")
 
     @validates("name")
     def _fill_name_key(self, _key: str, name: str) -> str:
@@ -345,6 +384,7 @@ class Income(Base):
     __tablename__ = "incomes"
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_incomes_amount_positive"),
+        CheckConstraint("half IN (1, 2)", name="ck_incomes_half"),
         UniqueConstraint(
             "space_id", "period_start", "name_key", name="uq_incomes_name"
         ),
@@ -357,6 +397,8 @@ class Income(Base):
     name_key: Mapped[str] = mapped_column(String)
     amount: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    # Quincena en que llega el ingreso, como en los rubros.
+    half: Mapped[int] = mapped_column(SmallInteger, default=1, server_default="1")
 
     @validates("name")
     def _fill_name_key(self, _key: str, name: str) -> str:
@@ -460,12 +502,18 @@ class SavingsWithdrawal(Base):
         CheckConstraint("amount > 0", name="ck_savings_withdrawals_amount_positive"),
         # El listado y el límite filtran por espacio y mes, como los gastos.
         Index("ix_savings_withdrawals_space_id_spent_on", "space_id", "spent_on"),
+        Index(
+            "ix_savings_withdrawals_space_id_period_start", "space_id", "period_start"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     space_id: Mapped[int] = mapped_column(ForeignKey("spaces.id", ondelete="CASCADE"))
-    # Día calendario, como `Expense.spent_on`: el mes sale de aquí (ADR 0007).
+    # Día calendario, como `Expense.spent_on` (ADR 0007).
     spent_on: Mapped[date] = mapped_column(Date)
+    # Día 1 del mes en que cuenta, con el ciclo del espacio al registrarlo,
+    # como en los gastos (migración 0010).
+    period_start: Mapped[date] = mapped_column(Date, default=month_start_of)
     amount: Mapped[int] = mapped_column(BigInteger)
     description: Mapped[str | None] = mapped_column(String(200))
     # Salir del espacio solo borra la membresía: el retiro conserva su autor.

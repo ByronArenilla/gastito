@@ -118,13 +118,14 @@ def test_an_item_without_category_is_rejected() -> None:
 @pytest.mark.parametrize(
     ("model", "valid"), [*CASES, (PlanCopyIn, {"period": "2026-11"})]
 )
-@pytest.mark.usefixtures("fixed_clock")
-def test_without_period_the_current_one_is_used(
+def test_without_period_the_route_puts_the_current_one(
     model: type[BaseModel], valid: dict
 ) -> None:
+    # El mes actual depende del día de pago del espacio, así que no lo pone el
+    # esquema sino la ruta (`space.cycle.current()`).
     body = {key: value for key, value in valid.items() if key != "period"}
 
-    assert model.model_validate(body).period == "2026-10"
+    assert model.model_validate(body).period is None
 
 
 @pytest.mark.parametrize(
@@ -212,10 +213,12 @@ def test_outputs_show_the_period_as_a_month() -> None:
         "name": "Mercado",
         "category_id": 2,
         "amount": 800000,
+        "half": 1,
     }
     assert income.model_dump() == {
         "id": 1,
         "period": "2026-11",
         "name": "Salario",
         "amount": 5000000,
+        "half": 1,
     }
