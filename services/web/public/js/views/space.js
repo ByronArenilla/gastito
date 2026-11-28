@@ -160,13 +160,13 @@ function cycleSection(app, { back = null } = {}) {
     h(
       "p",
       { class: "muted" },
-      "Si te pagan el 25, el mes va del 25 al 24: un gasto del 27 de noviembre cuenta en diciembre.",
+      "Si te pagan el 25, cada presupuesto va del 25 al 24 del mes siguiente: un gasto del 27 de noviembre cuenta en diciembre.",
     ),
     formError(),
     h(
       "div",
       { class: "rows" },
-      field({ id: "cycle-day", label: "Día de pago", control: cycleDay, hint: "Con el día 1, es el mes calendario." }),
+      field({ id: "cycle-day", label: "Día de pago", control: cycleDay, hint: "Con el día 1, cada presupuesto es un mes calendario." }),
       field({ id: "planning", label: "Planeas", control: planning }),
       secondRow,
     ),

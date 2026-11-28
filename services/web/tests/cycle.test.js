@@ -52,7 +52,7 @@ test("el rango, las quincenas y el texto de los ajustes", () => {
   assert.equal(halfDaysApart(30, 2), 3);
   assert.equal(hasHalves({ cycle_day: 1, second_half_day: null }), false);
   assert.equal(hasHalves({ cycle_day: 1, second_half_day: 16 }), true);
-  assert.equal(cycleText({ cycle_day: 25, second_half_day: 10 }), "El mes va del 25 al 24 del mes siguiente. Se planea por quincenas: la segunda empieza el 10.");
+  assert.equal(cycleText({ cycle_day: 25, second_half_day: 10 }), "Cada presupuesto va del 25 al 24 del mes siguiente. Se planea por quincenas: la segunda empieza el 10.");
 });
 
 test("lo que Planear dice de cómo planea el espacio", () => {

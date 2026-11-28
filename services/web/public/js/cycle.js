@@ -52,7 +52,10 @@ export function hasHalves(space) {
 /** Cómo se explica el ciclo del espacio en sus ajustes. */
 export function cycleText(space) {
   const day = space?.cycle_day ?? 1;
-  const month = day === 1 ? "El mes va del 1 al último día." : `El mes va del ${day} al ${day - 1} del mes siguiente.`;
+  const month =
+    day === 1
+      ? "Cada presupuesto va del 1 al último día del mes."
+      : `Cada presupuesto va del ${day} al ${day - 1} del mes siguiente.`;
   return hasHalves(space)
     ? `${month} Se planea por quincenas: la segunda empieza el ${space.second_half_day}.`
     : `${month} Se planea por mes.`;

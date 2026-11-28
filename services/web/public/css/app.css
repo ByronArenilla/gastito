@@ -1767,6 +1767,46 @@ dialog::backdrop {
   grid-template-columns: minmax(0, 3fr) minmax(0, 1.4fr) minmax(0, 1.2fr) auto var(--touch);
 }
 
+/* "Diciembre empieza el…" en Planear: la fecha en que de verdad empieza el
+   mes, con lo que cambiaría de mes antes de guardar. */
+.month-start {
+  padding-bottom: var(--space-3);
+  border-bottom: var(--rule-width) solid var(--rule);
+}
+
+.month-start__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.month-start__row .input {
+  width: auto;
+}
+
+.month-start__preview {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--rule-width) solid var(--ink);
+  border-radius: var(--radius);
+}
+
+.month-start__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.month-start__list li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  border-top: var(--rule-width) dotted var(--rule);
+}
+
 /* Al llegar desde Planear, la sección queda con aire arriba: en el celular
    la barra superior no tapa su título. */
 #cycle-settings {

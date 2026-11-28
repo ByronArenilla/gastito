@@ -7,6 +7,7 @@
 import { buildDashboard, copyNotice } from "../dashboard.js";
 import { h, replace } from "../dom.js";
 import {
+  formatDay,
   formatDayShort,
   formatMonth,
   formatNumber,
@@ -896,6 +897,135 @@ function planSettings(app) {
   );
 }
 
+/** "Los gastos cuentan en diciembre desde el…": la fecha desde la que un
+ * gasto cuenta en el presupuesto del mes que se planea (no su día 1).
+ * Por defecto es el día de pago; si este mes se cerró otro día, se elige
+ * aquí. Antes de guardar se ve qué gastos cambian de mes. */
+function monthStartBlock(app, base, period, onSaved) {
+  const url = `${base}/months/${period}`;
+  const input = h("input", { class: "input", type: "date", name: "starts_on" });
+  const note = h("p", { class: "muted" });
+  const preview = h("div", { class: "month-start__preview", "aria-live": "polite", hidden: true });
+  const block = h(
+    "section",
+    { class: "month-start stack", "aria-labelledby": "month-start-title" },
+    h("h2", { class: "label", id: "month-start-title" }, "¿Desde cuándo cuenta este presupuesto?"),
+    h(
+      "label",
+      { class: "month-start__row" },
+      h("span", {}, `Los gastos cuentan en ${monthName(period)} desde el`),
+      input,
+    ),
+    note,
+    preview,
+  );
+  let month = null;
+
+  function paintNote() {
+    const previous = monthName(month.previous_period);
+    const end = new Date(`${month.starts_on}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() - 1);
+    const pay = month.chosen
+      ? ` Por tu día de pago sería desde el ${formatDayShort(month.suggested_starts_on)}.`
+      : " Es tu día de pago.";
+    note.textContent = `Lo que gastaste hasta el ${formatDayShort(end.toISOString().slice(0, 10))} cuenta en ${previous}.${pay}`;
+  }
+
+  function reset() {
+    input.value = month.starts_on;
+    preview.hidden = true;
+    preview.replaceChildren();
+  }
+
+  const list = (rows) =>
+    h(
+      "ul",
+      { class: "month-start__list" },
+      rows.map((row) =>
+        h(
+          "li",
+          {},
+          h("span", {}, `${row.name} · ${formatDayShort(row.spent_on)}`),
+          h("span", { class: "figure" }, formatPesos(row.amount)),
+        ),
+      ),
+    );
+
+  async function showPreview() {
+    if (!input.value || input.value === month.starts_on) return reset();
+    preview.hidden = false;
+    replace(preview, h("div", { class: "loading", "aria-hidden": "true" }));
+    let result;
+    try {
+      result = await app.api.get(`${url}/start-preview`, { starts_on: input.value });
+    } catch (error) {
+      replace(preview, h("p", { class: "error" }, error.message));
+      return;
+    }
+    if (input.value !== result.starts_on) return;
+    const target = monthName(result.target);
+    const total = result.moving.reduce((sum, row) => sum + row.amount, 0);
+    const save = h(
+      "button",
+      {
+        type: "button",
+        class: "button",
+        "data-sends": true,
+        onClick: async () => {
+          if (!app.connection.online()) return app.notices.show({ text: OFFLINE_SAVE, kind: "error" });
+          save.disabled = true;
+          try {
+            const done = await app.api.put(`${url}/start`, { starts_on: result.starts_on });
+            const moved = done.moved === 1 ? "Se movió 1 gasto." : done.moved ? `Se movieron ${done.moved} gastos.` : "";
+            app.notices.show({
+              text: `Los gastos cuentan en ${monthName(period)} desde el ${formatDay(result.starts_on)}. ${moved}`.trim(),
+              seconds: 8,
+            });
+            onSaved();
+          } catch (error) {
+            save.disabled = false;
+            app.notices.show({ text: error.message, kind: "error", seconds: 0 });
+          }
+        },
+      },
+      "Guardar fecha",
+    );
+    replace(
+      preview,
+      result.moving.length
+        ? h(
+            "p",
+            {},
+            `Al guardar, pasan a ${target} ${result.moving.length === 1 ? "1 gasto" : `${result.moving.length} gastos`} sin rubro (${formatPesos(total)}):`,
+          )
+        : h("p", {}, "Ningún gasto sin rubro cambia de mes."),
+      result.moving.length > 0 && list(result.moving),
+      result.kept.length > 0 &&
+        h("p", { class: "muted" }, `Se quedan en ${monthName(result.source)} porque van en un rubro de allá:`),
+      result.kept.length > 0 && list(result.kept),
+      result.moving_withdrawals > 0 &&
+        h("p", { class: "muted" }, `También pasan a ${target} ${formatPesos(result.moving_withdrawals)} retirados del ahorro.`),
+      h(
+        "div",
+        { class: "cluster" },
+        save,
+        h("button", { type: "button", class: "button button--link", onClick: reset }, "Cancelar"),
+      ),
+    );
+  }
+
+  input.addEventListener("change", showPreview);
+  app.api
+    .get(url)
+    .then((info) => {
+      month = info;
+      paintNote();
+      reset();
+    })
+    .catch((error) => replace(block, h("p", { class: "error" }, error.message)));
+  return block;
+}
+
 export async function renderPlan(main, app) {
   const base = `/spaces/${app.space.id}`;
   const [categories, cards] = await Promise.all([
@@ -904,6 +1034,8 @@ export async function renderPlan(main, app) {
   ]);
   const title = h("h1", { "aria-live": "polite" });
   const planRange = h("p", { class: "month-range" });
+  // La fecha de inicio del mes que se planea; cambia con el mes.
+  const startSlot = h("div");
   const body = h("div", { class: "screen" });
   const pending = new Set();
   const progressCard = planCard();
@@ -963,6 +1095,7 @@ export async function renderPlan(main, app) {
       monthHead(app, h("div", {}, h("p", { class: "label" }, "Planear"), title, planRange), load),
       h("div", { class: "cluster" }, done),
       planSettings(app),
+      startSlot,
       h("p", { class: "muted" }, "Cada renglón se guarda al salir de él, o con el + de la derecha."),
       body,
       // Al final y fija abajo (CSS): se ve mientras se añaden rubros.
@@ -977,6 +1110,7 @@ export async function renderPlan(main, app) {
     title.textContent = capitalize(formatMonth(period));
     planRange.textContent = rangeOf(summary);
     planRange.hidden = !planRange.textContent;
+    replace(startSlot, monthStartBlock(app, base, period, load));
     app.setMonth(period);
     // Las categorías Ahorro: sus rubros no tienen gastos (spec 013).
     const savingsIds = new Set(
