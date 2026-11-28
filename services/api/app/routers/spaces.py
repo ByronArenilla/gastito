@@ -11,12 +11,13 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.selectable import ScalarSelect
 
+from app import dates
 from app.db import get_db
 from app.deps import current_user, member_space, verified_user
 from app.models import Membership, Space, User
 from app.routers.categories import add_default_categories
 from app.routers.invitations import issue_invitation
-from app.schemas import InvitationOut, SpaceIn, SpaceOut
+from app.schemas import InvitationOut, SpaceCyclePatch, SpaceIn, SpaceOut
 
 ONLY_SPACE = "No puedes salir de tu único espacio: necesitas al menos uno."
 ONLY_SPACE_DELETE = "No puedes borrar tu único espacio: necesitas al menos uno."
@@ -69,6 +70,39 @@ def create_space(
     db.flush()
     db.add(Membership(user_id=user.id, space_id=space.id))
     add_default_categories(db, space.id)
+    db.commit()
+    return SpaceOut.model_validate(space)
+
+
+@router.patch("/{space_id}")
+def update_space_cycle(
+    data: SpaceCyclePatch,
+    space: Annotated[Space, Depends(member_space)],
+    db: Annotated[Session, Depends(get_db)],
+) -> SpaceOut:
+    """Cambia el día de pago del espacio y, con `second_half_day`, lo pasa a
+    planear por quincenas (con `null`, vuelve a planear por mes). Cualquier
+    miembro puede, como con el resto del plan.
+
+    Lo ya registrado no cambia de mes: cada gasto y cada retiro guardan el
+    suyo. Desde ahora, el mes actual y el de cada gasto nuevo salen del día
+    de pago nuevo.
+    """
+    changes = data.model_dump(exclude_unset=True)
+    cycle_day = changes.get("cycle_day", space.cycle_day)
+    second_day = changes.get("second_half_day", space.second_half_day)
+    if (
+        second_day is not None
+        and dates.half_days_apart(cycle_day, second_day) < dates.MIN_HALF_DAYS
+    ):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Los dos pagos de la quincena deben estar al menos a "
+            f"{dates.MIN_HALF_DAYS} días: el {cycle_day} y el {second_day} "
+            "están muy cerca.",
+        )
+    for field, value in changes.items():
+        setattr(space, field, value)
     db.commit()
     return SpaceOut.model_validate(space)
 

@@ -3,7 +3,8 @@
 // lógica vive en `withdrawals.js`; aquí solo se arma el DOM y se llama a la
 // API.
 import { h } from "../dom.js";
-import { formatDay, formatNumber, formatPesos, parseAmount, periodOf } from "../format.js";
+import { cyclePeriodOf } from "../cycle.js";
+import { formatDay, formatNumber, formatPesos, parseAmount } from "../format.js";
 import { withdrawalChanges, withdrawalRequest, withdrawalRoom } from "../withdrawals.js";
 import { OFFLINE_SAVE, clearErrors, field, formError, setBusy, showErrors } from "./form.js";
 
@@ -104,14 +105,14 @@ export function buildWithdrawalForm(app, { initial, submitLabel, busyLabel, show
 
   async function paintRoom() {
     // El encabezado dice el mes del retiro, como en un gasto.
-    if (form.date) app.setMonth(periodOf(form.date));
+    if (form.date) app.setMonth(cyclePeriodOf(form.date, app.space.cycle_day ?? 1));
     if (!showRoom || !form.date) {
       room.hidden = true;
       return;
     }
     const count = ++roomCount;
     try {
-      const summary = await app.api.get(`${base}/summary`, { period: periodOf(form.date) });
+      const summary = await app.api.get(`${base}/summary`, { period: cyclePeriodOf(form.date, app.space.cycle_day ?? 1) });
       if (count !== roomCount) return;
       room.textContent = withdrawalRoom(summary).text;
       room.hidden = false;
@@ -184,9 +185,9 @@ export async function renderWithdrawal(main, app, { id }) {
   const base = `/spaces/${app.space.id}`;
   const url = `${base}/savings-withdrawals/${id}`;
   const withdrawal = await app.api.get(url);
-  app.setMonth(periodOf(withdrawal.spent_on));
+  app.setMonth((withdrawal.period ?? withdrawal.spent_on.slice(0, 7)));
   const backToList = () => {
-    app.drafts.set("period", periodOf(withdrawal.spent_on));
+    app.drafts.set("period", (withdrawal.period ?? withdrawal.spent_on.slice(0, 7)));
     app.navigate("/gastos");
   };
 
@@ -245,7 +246,7 @@ export async function renderWithdrawal(main, app, { id }) {
         {
           class: "button button--link",
           href: "/gastos",
-          onClick: () => app.drafts.set("period", periodOf(withdrawal.spent_on)),
+          onClick: () => app.drafts.set("period", (withdrawal.period ?? withdrawal.spent_on.slice(0, 7))),
         },
         "Volver a Gastos",
       ),

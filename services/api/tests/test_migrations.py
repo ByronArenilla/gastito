@@ -24,7 +24,7 @@ from app.db import (
 from app.models import Base
 from tests import old_schemas
 
-HEAD = "0009"
+HEAD = "0010"
 
 
 @pytest.fixture
@@ -110,8 +110,11 @@ def test_an_empty_database_ends_with_the_schema_of_the_models(
 
 
 def test_migrating_twice_changes_nothing(file_engine: Engine) -> None:
-    run_migrations(file_engine)
+    # Las filas de `BASE_ROWS` son de antes de la 0010 (sin el mes guardado
+    # de cada gasto): se ponen en la 0009 y la 0010 las completa.
+    migrate_to(file_engine, "0009")
     execute(file_engine, old_schemas.BASE_ROWS)
+    run_migrations(file_engine)
     columns = preserved_columns(file_engine)
     before = snapshot(file_engine, columns)
 
@@ -374,10 +377,10 @@ def test_the_expenses_table_checks_the_shape_of_a_card_purchase(
     )
     insert = (
         "INSERT INTO expenses (space_id, category_id, created_by, amount,"
-        " payment_type, spent_on, created_at, card_id, installments,"
-        " first_due_start, is_debt) VALUES (1, 1, 1, 20000, '{payment_type}',"
-        " '2026-11-12', '2026-11-12 10:00:00', 1, {installments}, '2026-12-01',"
-        " true)"
+        " payment_type, spent_on, period_start, created_at, card_id,"
+        " installments, first_due_start, is_debt) VALUES (1, 1, 1, 20000,"
+        " '{payment_type}', '2026-11-12', '2026-11-01', '2026-11-12 10:00:00', 1,"
+        " {installments}, '2026-12-01', true)"
     )
 
     for payment_type, installments in (("debit", 1), ("credit", 49)):
@@ -582,4 +585,27 @@ def test_the_email_verification_tables_keep_every_account(file_engine: Engine) -
         (None,)
     ]
     assert {"pending_registrations", "email_tokens"} <= tables(file_engine)
+    assert schema_diff(file_engine) == []
+
+
+# --- Mes por día de pago y quincenas (0010) ---
+
+
+def test_the_0010_keeps_every_expense_in_the_month_it_counted(
+    file_engine: Engine,
+) -> None:
+    migrate_to(file_engine, "0009")
+    execute(file_engine, old_schemas.BASE_ROWS)
+    before = rows(file_engine, "SELECT id, spent_on FROM expenses ORDER BY id")
+
+    run_migrations(file_engine)
+
+    after = rows(
+        file_engine, "SELECT id, spent_on, period_start FROM expenses ORDER BY id"
+    )
+    assert [(id_, spent_on) for id_, spent_on, _ in after] == before
+    assert all(period == spent_on[:8] + "01" for _, spent_on, period in after)
+    assert rows(
+        file_engine, "SELECT DISTINCT cycle_day, second_half_day FROM spaces"
+    ) == [(1, None)]
     assert schema_diff(file_engine) == []

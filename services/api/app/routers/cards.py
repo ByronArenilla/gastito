@@ -213,11 +213,14 @@ def usable_card(db: Session, space_id: int, card_id: int) -> Card:
     return card
 
 
-def first_due_start(card: Card, spent_on: date) -> date:
+def first_due_start(card: Card, spent_on: date, space: Space) -> date:
     """Día 1 del mes de pago de la primera cuota de una compra del día
-    `spent_on` con `card`, con los días actuales de la tarjeta (RF-13,
-    decisión 12). Se guarda en la compra (decisión 13)."""
-    period = dates.first_due_period(spent_on, card.cutoff_day, card.due_day)
+    `spent_on` con `card`, con los días actuales de la tarjeta y el día de
+    pago del espacio (RF-13, decisión 12). Se guarda en la compra (decisión
+    13)."""
+    period = dates.first_due_period(
+        spent_on, card.cutoff_day, card.due_day, space.cycle
+    )
     return dates.period_bounds(period)[0]
 
 
@@ -300,12 +303,14 @@ def delete_statement(
 def pay_off_card(
     data: PayoffIn,
     card: Annotated[Card, Depends(space_card)],
+    space: Annotated[Space, Depends(member_space)],
     user: Annotated[User, Depends(current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> PayoffOut:
     """Paga el total de la tarjeta, activa o archivada, en el mes: salda con
     un abono cada compra que ya está en el extracto (RF-29, decisión 28). Las
     compras posteriores al corte siguen llegando en su mes (RF-30)."""
+    data.period = data.period or space.cycle.current()
     try:
         created = pay_off(db, card, data.period, user.id)
     except NothingToPayOff:
@@ -335,18 +340,20 @@ def pay_off_card(
 @router.get("/{card_id}/status")
 def read_status(
     card: Annotated[Card, Depends(space_card)],
+    space: Annotated[Space, Depends(member_space)],
     db: Annotated[Session, Depends(get_db)],
 ) -> CardStatusOut:
     """Saldo pendiente, compras con cuotas pendientes y deuda de los próximos
     meses de la tarjeta, activa o archivada, desde el mes actual (RF-40). El
     cálculo vive en `app/debts.py` (principio 10)."""
-    return card_status(db, card, dates.period_of(dates.today()))
+    return card_status(db, card, space.cycle.current())
 
 
 @router.post("/{card_id}/simulate")
 def simulate_purchase(
     data: SimulationIn,
     card: Annotated[Card, Depends(space_card)],
+    space: Annotated[Space, Depends(member_space)],
 ) -> SimulationOut:
     """Mes de pago y cuotas estimadas de una compra con la tarjeta, sin
     guardar nada (RF-41, decisión 22). Una tarjeta archivada no admite
@@ -357,7 +364,9 @@ def simulate_purchase(
             f"La tarjeta «{card.name}» fue eliminada. Para usarla de nuevo, "
             "créala otra vez con el mismo nombre.",
         )
-    first = dates.first_due_period(data.spent_on, card.cutoff_day, card.due_day)
+    first = dates.first_due_period(
+        data.spent_on, card.cutoff_day, card.due_day, space.cycle
+    )
     schedule = build_schedule(
         data.amount, data.installments, card.monthly_rate_bp, first, []
     )

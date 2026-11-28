@@ -130,6 +130,93 @@ class SpaceOut(BaseModel):
 
     id: int
     name: str
+    # Día de pago: el mes del espacio empieza ese día (1 es el calendario).
+    cycle_day: int = 1
+    # Día en que empieza la segunda quincena; nulo si se planea por mes.
+    second_half_day: int | None = None
+
+
+class MonthOut(BaseModel):
+    """Cuándo empieza y termina un mes del espacio."""
+
+    period: str
+    starts_on: date
+    # El último día del mes, incluido.
+    ends_on: date
+    # El inicio por el día de pago; `chosen` dice si se eligió otra fecha.
+    suggested_starts_on: date
+    chosen: bool
+    previous_period: str
+
+
+class MonthStartIn(BaseModel):
+    # Mismo formato que la fecha de un gasto.
+    starts_on: Annotated[date, BeforeValidator(lambda value: parse_spent_on(value))]
+
+
+class MovingExpenseOut(BaseModel):
+    id: int
+    spent_on: date
+    amount: int
+    # La descripción del gasto o, sin ella, su categoría.
+    name: str
+
+
+class MonthStartPreviewOut(BaseModel):
+    """Qué cambia de mes si el mes empieza en `starts_on`."""
+
+    period: str
+    starts_on: date
+    previous_ends_on: date
+    # Los gastos pasan de `source` a `target`.
+    source: str
+    target: str
+    # Sin rubro: cambian de mes.
+    moving: list[MovingExpenseOut]
+    # Con rubro: se quedan en el mes de su rubro.
+    kept: list[MovingExpenseOut]
+    # Lo retirado del ahorro en esos días, que también cambia de mes.
+    moving_withdrawals: int
+
+
+class MonthStartOut(BaseModel):
+    month: MonthOut
+    # Cuántos gastos y retiros cambiaron de mes.
+    moved: int
+
+
+def check_pay_day(value: object) -> object:
+    if value is None:
+        return value
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 31:
+        raise PydanticCustomError(
+            "invalid_pay_day", "El día de pago debe ser un número del 1 al 31."
+        )
+    return value
+
+
+PayDay = Annotated[int, BeforeValidator(check_pay_day)]
+
+
+class SpaceCyclePatch(BaseModel):
+    """Día de pago del espacio y, si se planea por quincenas, el día en que
+    empieza la segunda. Cambiarlo no mueve lo ya registrado: cada gasto
+    guarda su mes."""
+
+    cycle_day: PayDay | None = None
+    # `null` vale: vuelve a planear por mes.
+    second_half_day: PayDay | None = None
+
+    @field_validator("cycle_day", mode="before")
+    @classmethod
+    def reject_null(cls, value: object) -> object:
+        if value is None:
+            raise PydanticCustomError(
+                "null_not_allowed",
+                "Este campo no puede quedar vacío; si no quieres cambiarlo, "
+                "no lo envíes.",
+            )
+        return value
 
 
 MAX_CATEGORY_NAME_LENGTH = 50
@@ -535,6 +622,13 @@ class ExpenseOut(BaseModel):
     # Spec 033: con rubro, no planeado o deuda de tarjeta. Lo decide el
     # modelo (`Expense.kind`); la web solo agrupa con esto (principio 10).
     kind: Literal["item", "unplanned", "debt"]
+    # El mes en que cuenta: el de su fecha con el día de pago del espacio, o
+    # el de su rubro si se adelantó al plan del mes siguiente.
+    period: Annotated[
+        str,
+        BeforeValidator(lambda value: month_of(value)),
+        Field(validation_alias="period_start"),
+    ]
 
 
 # --- Periodo (spec 004) ---
@@ -584,9 +678,16 @@ ItemName = Annotated[str, plan_name("rubro")]
 IncomeName = Annotated[str, plan_name("ingreso")]
 
 
-def current_period() -> str:
-    # Al validar, no al definir la clase: "hoy" cambia (RF-2).
-    return dates.period_of(dates.today())
+def check_half(value: object) -> object:
+    if value not in (1, 2) or isinstance(value, bool):
+        raise PydanticCustomError(
+            "invalid_half", "La quincena debe ser 1 (la primera) o 2 (la segunda)."
+        )
+    return value
+
+
+# Quincena de un rubro o un ingreso. Sin quincenas en el espacio, es 1.
+Half = Annotated[int, BeforeValidator(check_half)]
 
 
 def reject_period_change(data: object) -> object:
@@ -624,12 +725,14 @@ PeriodOut = Annotated[
 
 
 class BudgetItemIn(BaseModel):
-    # Sin `space_id`: sale de la ruta.
-    period: Period = Field(default_factory=current_period)
+    # Sin `space_id`: sale de la ruta. Sin periodo, la ruta pone el actual
+    # con el día de pago del espacio.
+    period: Period | None = None
     name: ItemName
     # Que exista y esté activa en el espacio lo comprueba la ruta (RF-5).
     category_id: StrictInt
     amount: Amount
+    half: Half = 1
 
 
 class BudgetItemPatch(BaseModel):
@@ -637,9 +740,10 @@ class BudgetItemPatch(BaseModel):
     name: ItemName | None = None
     category_id: StrictInt | None = None
     amount: Amount | None = None
+    half: Half | None = None
 
     _no_period = model_validator(mode="before")(reject_period_change)
-    _no_nulls = field_validator("name", "category_id", "amount", mode="before")(
+    _no_nulls = field_validator("name", "category_id", "amount", "half", mode="before")(
         reject_nulls
     )
 
@@ -652,20 +756,23 @@ class BudgetItemOut(BaseModel):
     name: str
     category_id: int
     amount: int
+    half: int = 1
 
 
 class IncomeIn(BaseModel):
-    period: Period = Field(default_factory=current_period)
+    period: Period | None = None
     name: IncomeName
     amount: Amount
+    half: Half = 1
 
 
 class IncomePatch(BaseModel):
     name: IncomeName | None = None
     amount: Amount | None = None
+    half: Half | None = None
 
     _no_period = model_validator(mode="before")(reject_period_change)
-    _no_nulls = field_validator("name", "amount", mode="before")(reject_nulls)
+    _no_nulls = field_validator("name", "amount", "half", mode="before")(reject_nulls)
 
 
 class IncomeOut(BaseModel):
@@ -675,11 +782,13 @@ class IncomeOut(BaseModel):
     period: PeriodOut
     name: str
     amount: int
+    half: int = 1
 
 
 class PlanCopyIn(BaseModel):
     # El mes destino; el origen es el inmediatamente anterior (decisión 9).
-    period: Period = Field(default_factory=current_period)
+    # Sin él, el actual con el día de pago del espacio.
+    period: Period | None = None
 
 
 # --- Resumen del mes (spec 008, reemplaza al de la 004) ---
@@ -691,6 +800,7 @@ class IncomeSummaryOut(BaseModel):
     id: int
     name: str
     amount: int
+    half: int = 1
 
 
 class ItemSummaryOut(BaseModel):
@@ -701,6 +811,7 @@ class ItemSummaryOut(BaseModel):
     spent: int
     # Negativo si se excedió.
     remaining: int
+    half: int = 1
 
 
 class CategorySummaryOut(BaseModel):
@@ -799,8 +910,34 @@ class CardDebtOut(BaseModel):
     to_pay: int
 
 
+class HalfSummaryOut(BaseModel):
+    """Una quincena del mes, si el espacio planea por quincenas."""
+
+    half: int
+    starts_on: date
+    # El último día de la quincena, incluido.
+    ends_on: date
+    # Lo que quedó de la quincena anterior; 0 en la primera.
+    carried: int
+    income: int
+    # Sus rubros más la deuda de las tarjetas que vencen en ella.
+    planned: int
+    plan_spent: int
+    spent_unplanned: int
+    debts: int
+    # Lo que queda: lo que llegó menos lo gastado (como "Te queda este mes").
+    left: int
+    # Lo que queda sin gastar ni planear.
+    free: int
+
+
 class SummaryOut(BaseModel):
     period: str
+    # Primer y último día del mes con el día de pago del espacio.
+    starts_on: date | None = None
+    ends_on: date | None = None
+    # Vacía si el espacio planea por mes.
+    halves: list[HalfSummaryOut] = []
     incomes: list[IncomeSummaryOut]
     budget_items: list[ItemSummaryOut]
     categories: list[CategorySummaryOut]
@@ -1042,7 +1179,7 @@ class PrepaymentIn(BaseModel):
     # Mismas reglas que el monto de un gasto (RF-23).
     amount: Amount
     # Cualquier mes con cuota y saldo después, también futuro (decisión 19).
-    period: Period = Field(default_factory=current_period)
+    period: Period | None = None
     reduces: Annotated[Literal["installment", "term"], BeforeValidator(check_reduces)]
 
 
@@ -1059,7 +1196,7 @@ def format_pesos(amount: int) -> str:
 
 class PayoffIn(BaseModel):
     # Mes en que se paga todo; por defecto el actual (RF-29).
-    period: Period = Field(default_factory=current_period)
+    period: Period | None = None
 
 
 class PayoffOut(BaseModel):
@@ -1181,6 +1318,11 @@ class WithdrawalOut(BaseModel):
     description: str | None
     created_by: int
     created_at: datetime
+    period: Annotated[
+        str,
+        BeforeValidator(lambda value: month_of(value)),
+        Field(validation_alias="period_start"),
+    ]
 
 
 # --- Reportes (spec 013) ---

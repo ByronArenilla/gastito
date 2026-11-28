@@ -62,11 +62,10 @@ def withdrawn_in(
 ) -> int:
     """Lo retirado del ahorro en el mes, sin el retiro `exclude_id` (el que se
     está editando)."""
-    start, end = dates.period_bounds(period)
+    start, _ = dates.period_bounds(period)
     query = select(func.coalesce(func.sum(SavingsWithdrawal.amount), 0)).where(
         SavingsWithdrawal.space_id == space_id,
-        SavingsWithdrawal.spent_on >= start,
-        SavingsWithdrawal.spent_on < end,
+        SavingsWithdrawal.period_start == start,
     )
     if exclude_id is not None:
         query = query.where(SavingsWithdrawal.id != exclude_id)
@@ -120,21 +119,28 @@ class SavedBelowWithdrawn(Exception):
         )
 
 
+def withdrawal_period(db: Session, space_id: int, spent_on: date) -> str:
+    """El mes de un retiro: el de su fecha con el día de pago del espacio."""
+    return db.get_one(Space, space_id).cycle.period_of(spent_on)
+
+
 def check_withdrawal(
     db: Session,
     space_id: int,
     spent_on: date,
     amount: int,
     exclude_id: int | None = None,
-) -> None:
-    """Lanza `WithdrawalTooLarge` si el retiro no cabe en su mes. Bloquea el
-    espacio antes de medir; el `commit` lo hace la ruta."""
+) -> date:
+    """Lanza `WithdrawalTooLarge` si el retiro no cabe en su mes, y si cabe
+    devuelve el día 1 de ese mes, que el retiro guarda. Bloquea el espacio
+    antes de medir; el `commit` lo hace la ruta."""
     lock_space(db, space_id)
-    period = dates.period_of(spent_on)
+    period = withdrawal_period(db, space_id, spent_on)
     saved = saved_in(db, space_id, period)
     withdrawn = withdrawn_in(db, space_id, period, exclude_id)
     if amount > saved - withdrawn:
         raise WithdrawalTooLarge(period, saved, withdrawn)
+    return dates.period_bounds(period)[0]
 
 
 def check_item_change(db: Session, item: BudgetItem, after: dict | None) -> None:

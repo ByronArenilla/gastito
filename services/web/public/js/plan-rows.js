@@ -10,6 +10,8 @@ const NOTHING = { action: "none", body: null, missing: [] };
 function clean(kind, row) {
   const values = { name: row.name.trim(), amount: parseAmount(row.amount) };
   if (kind === "item") values.categoryId = row.categoryId ? Number(row.categoryId) : null;
+  // La quincena solo viene si el espacio planea por quincenas.
+  if (row.half !== undefined) values.half = Number(row.half);
   return values;
 }
 
@@ -22,7 +24,8 @@ function missingOf(kind, values) {
 }
 
 /** `kind` es "item" (rubro) o "income" (ingreso). `original` es `null` en un
- * renglón nuevo, o `{ id, name, categoryId, amount }` en uno guardado. */
+ * renglón nuevo, o `{ id, name, categoryId, amount, half }` en uno guardado.
+ * `row.half` (1 o 2) solo llega si el espacio planea por quincenas. */
 export function rowRequest(kind, original, row, period) {
   const values = clean(kind, row);
   const missing = missingOf(kind, values);
@@ -34,6 +37,7 @@ export function rowRequest(kind, original, row, period) {
     if (missing.length) return { action: "none", body: null, missing };
     const body = { period, name: values.name, amount: values.amount };
     if (kind === "item") body.category_id = values.categoryId;
+    if (values.half !== undefined) body.half = values.half;
     return { action: "create", body: orderedBody(kind, body), missing: [] };
   }
 
@@ -45,13 +49,16 @@ export function rowRequest(kind, original, row, period) {
     body.category_id = values.categoryId;
   }
   if (values.amount !== original.amount) body.amount = values.amount;
+  if (values.half !== undefined && values.half !== (original.half ?? 1)) body.half = values.half;
   if (!Object.keys(body).length) return NOTHING;
   return { action: "update", body, missing: [] };
 }
 
 function orderedBody(kind, body) {
   const { period, name, amount } = body;
-  return kind === "item" ? { period, name, category_id: body.category_id, amount } : { period, name, amount };
+  const ordered = kind === "item" ? { period, name, category_id: body.category_id, amount } : { period, name, amount };
+  if (body.half !== undefined) ordered.half = body.half;
+  return ordered;
 }
 
 /** "Falta: categoría y monto. No se ha guardado." (decisión 13). */
@@ -99,4 +106,16 @@ export function planProgress({ income, items, debts }) {
     percent: income > 0 ? Math.round((planned / income) * 100) : null,
     shares: { items: share(items), debts: share(debts) },
   };
+}
+
+/** Lo que queda por planear en cada quincena (`rows`: `{ half, income,
+ * items, debts }`). Lo que sobra de la primera pasa a la segunda, como en el
+ * resumen de la API. */
+export function halvesProgress(rows) {
+  let carried = 0;
+  return rows.map(({ half, income, items, debts }) => {
+    const left = carried + income - items - debts;
+    carried = left;
+    return { half, left };
+  });
 }

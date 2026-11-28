@@ -106,6 +106,7 @@ def copy_previous_plan(db: Session, space_id: int, period: str) -> list[SkippedI
             name=item.name,
             category_id=item.category_id,
             amount=item.amount,
+            half=item.half,
         )
         for item in kept
     )
@@ -115,6 +116,7 @@ def copy_previous_plan(db: Session, space_id: int, period: str) -> list[SkippedI
             period_start=target,
             name=income.name,
             amount=income.amount,
+            half=income.half,
         )
         for income in incomes
     )

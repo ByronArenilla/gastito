@@ -121,7 +121,16 @@ def test_members_of_the_same_space_see_exactly_the_same(
     [ana_casa] = [space for space in spaces(client, ana) if space["id"] == space_id]
     [bea_casa] = [space for space in spaces(client, bea) if space["id"] == space_id]
 
-    assert ana_casa == bea_casa == {"id": space_id, "name": "Casa"}
+    assert (
+        ana_casa
+        == bea_casa
+        == {
+            "id": space_id,
+            "name": "Casa",
+            "cycle_day": 1,
+            "second_half_day": None,
+        }
+    )
 
 
 def test_members_of_the_same_space_can_both_act_on_it(

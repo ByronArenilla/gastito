@@ -59,12 +59,13 @@ def create_withdrawal(
 ) -> WithdrawalOut:
     """Registra un retiro de lo apartado en su mes, si cabe (RF-32, RF-33)."""
     try:
-        check_withdrawal(db, space.id, data.spent_on, data.amount)
+        period_start = check_withdrawal(db, space.id, data.spent_on, data.amount)
     except WithdrawalTooLarge as error:
         raise too_large(error) from None
     withdrawal = SavingsWithdrawal(
         space_id=space.id,
         spent_on=data.spent_on,
+        period_start=period_start,
         amount=data.amount,
         description=data.description,
         created_by=user.id,
@@ -82,13 +83,12 @@ def list_withdrawals(
 ) -> list[WithdrawalOut]:
     """Retiros del mes `YYYY-MM`, por defecto el actual, del más reciente al
     más antiguo, como los gastos (RF-35)."""
-    start, end = dates.period_bounds(period)
+    start, _ = dates.period_bounds(period)
     withdrawals = db.scalars(
         select(SavingsWithdrawal)
         .where(
             SavingsWithdrawal.space_id == space.id,
-            SavingsWithdrawal.spent_on >= start,
-            SavingsWithdrawal.spent_on < end,
+            SavingsWithdrawal.period_start == start,
         )
         .order_by(SavingsWithdrawal.spent_on.desc(), SavingsWithdrawal.id.desc())
     )
@@ -113,7 +113,7 @@ def update_withdrawal(
     changes = data.model_dump(exclude_unset=True)
     if "amount" in changes or "spent_on" in changes:
         try:
-            check_withdrawal(
+            period_start = check_withdrawal(
                 db,
                 withdrawal.space_id,
                 changes.get("spent_on", withdrawal.spent_on),
@@ -122,6 +122,9 @@ def update_withdrawal(
             )
         except WithdrawalTooLarge as error:
             raise too_large(error) from None
+        # Un cambio de monto solo no lo mueve de mes; uno de fecha, sí.
+        if "spent_on" in changes:
+            changes["period_start"] = period_start
     for field, value in changes.items():
         setattr(withdrawal, field, value)
     db.commit()

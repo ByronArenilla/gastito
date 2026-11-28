@@ -7,6 +7,8 @@ import {
   buildExpense,
   changeDate,
   chooseItem,
+  formPeriod,
+  itemPeriods,
   missing,
   nameKey,
   newForm,
@@ -127,14 +129,27 @@ test("cambiar la fecha a otro mes suelta el rubro elegido (RF-9)", () => {
   const chosen = chooseItem(newForm(), ITEMS[0], "2026-11");
 
   const sameMonth = changeDate(chosen, "2026-11-02", "2026-11");
-  const otherMonth = changeDate(chosen, "2026-10-30", "2026-11");
+  // Un gasto de octubre puede ir en un rubro de noviembre, el mes siguiente;
+  // uno de septiembre, ya no.
+  const monthBefore = changeDate(chosen, "2026-10-30", "2026-11");
+  const otherMonth = changeDate(chosen, "2026-09-30", "2026-11");
   const backToToday = changeDate(sameMonth, null, "2026-11");
 
   assert.equal(sameMonth.itemId, 1);
+  assert.equal(monthBefore.itemId, 1);
   assert.equal(otherMonth.itemId, null);
-  assert.equal(otherMonth.date, "2026-10-30");
+  assert.equal(otherMonth.date, "2026-09-30");
   assert.equal(backToToday.itemId, 1);
   assert.equal(backToToday.date, null);
+});
+
+test("con pago el 25, la fecha decide el mes del gasto", () => {
+  const form = { ...newForm(), date: "2026-11-27" };
+
+  assert.equal(formPeriod(form, "2026-11", 25), "2026-12");
+  assert.equal(formPeriod({ ...form, date: "2026-11-24" }, "2026-11", 25), "2026-11");
+  assert.equal(formPeriod({ ...form, date: null }, "2026-12", 25), "2026-12");
+  assert.deepEqual(itemPeriods("2026-12"), ["2026-12", "2027-01"]);
 });
 
 test("lo que falta para poder registrar", () => {

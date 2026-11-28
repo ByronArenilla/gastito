@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import dates
-from app.models import BudgetItem, Expense, Income
+from app.models import BudgetItem, Expense, Income, Space
 from app.savings import savings_category_ids
 from app.schemas import (
     PlanningOut,
@@ -102,7 +102,7 @@ def first_period(db: Session, space_id: int) -> str | None:
             )
         ),
         db.scalar(
-            select(func.min(Expense.spent_on)).where(Expense.space_id == space_id)
+            select(func.min(Expense.period_start)).where(Expense.space_id == space_id)
         ),
     ]
     found = [day for day in firsts if day is not None]
@@ -294,7 +294,7 @@ def build_reports(db: Session, space_id: int, period: str, months: int) -> Repor
     chosen = summaries[-1]
     savings_ids = savings_category_ids(db, space_id)
     return ReportsOut(
-        current=dates.period_of(dates.today()),
+        current=db.get_one(Space, space_id).cycle.current(),
         period=period,
         first_period=first_period(db, space_id),
         has_data=has_data(chosen),

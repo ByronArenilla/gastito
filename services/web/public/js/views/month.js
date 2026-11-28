@@ -7,6 +7,7 @@
 import { buildDashboard, copyNotice } from "../dashboard.js";
 import { h, replace } from "../dom.js";
 import {
+  formatDay,
   formatDayShort,
   formatMonth,
   formatNumber,
@@ -15,7 +16,15 @@ import {
   parseAmount,
   shiftPeriod,
 } from "../format.js";
-import { missingText, needsConfirm, planProgress, rowRequest, statementRequest } from "../plan-rows.js";
+import { HALF_NAMES, planningText, rangeText } from "../cycle.js";
+import {
+  halvesProgress,
+  missingText,
+  needsConfirm,
+  planProgress,
+  rowRequest,
+  statementRequest,
+} from "../plan-rows.js";
 import { isSavingsName } from "../withdrawals.js";
 import { OFFLINE_SAVE } from "./form.js";
 import { monthTabs } from "./month-tabs.js";
@@ -74,6 +83,63 @@ function heroBlock(board) {
       " · Gastado ",
       h("span", { class: "figure" }, formatNumber(totals.spent)),
     ),
+  );
+}
+
+/** El rango de días del mes, si el espacio no usa el mes calendario: con
+ * pago el 25, "25 nov – 24 dic". */
+function rangeOf(summary) {
+  if (!summary.starts_on) return "";
+  const calendar = summary.starts_on.endsWith("-01") && summary.ends_on.startsWith(summary.period);
+  return calendar ? "" : rangeText(summary.starts_on, summary.ends_on);
+}
+
+/** Una quincena del mes: lo que queda en ella, con lo que entró y lo gastado.
+ * Lo que sobró de la primera pasa a la segunda. */
+function halfBlock(row, today) {
+  const current = today >= row.starts_on && today <= row.ends_on;
+  const spent = row.plan_spent + row.spent_unplanned;
+  return h(
+    "article",
+    { class: current ? "half half--current" : "half", "aria-current": current ? "date" : null },
+    h(
+      "h3",
+      { class: "label" },
+      HALF_NAMES[row.half],
+      current && h("span", { class: "half__now" }, "Ahora"),
+    ),
+    h("p", { class: "half__range" }, rangeText(row.starts_on, row.ends_on)),
+    h("p", { class: row.left < 0 ? "half__figure over" : "half__figure" }, formatPesos(row.left)),
+    h(
+      "p",
+      { class: "half__note" },
+      row.carried !== 0 && [
+        row.carried < 0 ? "Faltó de la 1.ª " : "Viene de la 1.ª ",
+        h("span", { class: "figure" }, formatNumber(Math.abs(row.carried))),
+        " · ",
+      ],
+      "Entra ",
+      h("span", { class: "figure" }, formatNumber(row.income)),
+      " · Gastado ",
+      h("span", { class: "figure" }, formatNumber(spent)),
+    ),
+    h(
+      "p",
+      { class: row.free < 0 ? "half__note over" : "half__note" },
+      row.free < 0 ? "Planeado de más " : "Sin planear ",
+      h("span", { class: "figure" }, formatNumber(Math.abs(row.free))),
+      row.debts > 0 && [" · Tarjetas ", h("span", { class: "figure" }, formatNumber(row.debts))],
+    ),
+  );
+}
+
+function halvesBlock(summary) {
+  if (!summary.halves?.length) return null;
+  const today = new Date().toLocaleDateString("en-CA");
+  return h(
+    "section",
+    { class: "stack", "aria-label": "Por quincena" },
+    h("div", { class: "halves" }, summary.halves.map((row) => halfBlock(row, today))),
   );
 }
 
@@ -318,9 +384,12 @@ export async function renderMonth(main, app) {
   const dueDays = new Map(cards.map((card) => [card.id, card.due_day]));
 
   const title = h("h1", { "aria-live": "polite" });
+  const range = h("p", { class: "month-range" });
   const body = h("div", { class: "screen" });
   main.classList.add("main--wide");
-  main.append(h("div", { class: "screen" }, monthTabs("month"), monthHead(app, title, load), body));
+  main.append(
+    h("div", { class: "screen" }, monthTabs("month"), monthHead(app, h("div", {}, title, range), load), body),
+  );
 
   // Los gastos del mes que se está viendo: copiar el plan no los cambia.
   let expenses = [];
@@ -329,6 +398,8 @@ export async function renderMonth(main, app) {
     const board = buildDashboard(summary, expenses);
     const name = monthName(summary.period);
     title.textContent = capitalize(formatMonth(summary.period));
+    range.textContent = rangeOf(summary);
+    range.hidden = !range.textContent;
     app.setMonth(summary.period);
     if (board.empty) {
       replace(body, emptyBlock(summary.period), cardsBlock(board, dueDays));
@@ -337,6 +408,7 @@ export async function renderMonth(main, app) {
     replace(
       body,
       heroBlock(board),
+      halvesBlock(summary),
       bucketsBlock(board),
       h("a", { class: "button button--quiet", href: "/mes/planear" }, `Planear ${name}`),
       planSection(board),
@@ -419,7 +491,7 @@ const SAVED_SECONDS = 4;
 /** Un renglón de Planear: un `<fieldset>` que se guarda cuando el foco sale
  * de él (decisión 5). `original` es `null` en uno nuevo. */
 function planRow(ctx, kind, original, { categories = [] } = {}) {
-  const { app, base, period, pending } = ctx;
+  const { app, base, period, pending, halves } = ctx;
   const isItem = kind === "item";
   const noun = isItem ? "Rubro" : "Ingreso";
   const legend = h("legend", { class: "sr-only" }, original ? `${noun} ${original.name}` : `${noun} nuevo`);
@@ -440,6 +512,20 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
         h("option", { value: String(option.id), selected: option.id === original?.categoryId }, option.name),
       ),
     );
+  // Con quincenas, cada renglón dice en cuál va (1.ª o 2.ª).
+  const half =
+    halves.length > 0 &&
+    h(
+      "select",
+      { class: "select select--half", name: "half", onChange: () => ctx.onChange() },
+      halves.map((row) =>
+        h(
+          "option",
+          { value: String(row.half), selected: row.half === (original?.half ?? 1) },
+          `${HALF_NAMES[row.half]} · ${rangeText(row.starts_on, row.ends_on)}`,
+        ),
+      ),
+    );
   const amount = h("input", {
     class: "input figure-input",
     name: "amount",
@@ -457,10 +543,15 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
   const label = (text, control, extra = "") => h("label", { class: extra }, h("span", { class: "sr-only" }, text), control);
   const row = h(
     "fieldset",
-    { class: isItem ? "plan-row" : "plan-row plan-row--income" },
+    {
+      class: [isItem ? "plan-row" : "plan-row plan-row--income", half && "plan-row--halves"]
+        .filter(Boolean)
+        .join(" "),
+    },
     legend,
     label("Nombre", name, "plan-row__name"),
     category && label("Categoría", category),
+    half && label("Quincena", half),
     label("Monto", amount),
     remove,
     status,
@@ -468,8 +559,13 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
   let saved = original;
   let timer = null;
 
-  const controls = () => [name, category, amount].filter(Boolean);
-  const values = () => ({ name: name.value, categoryId: category ? category.value : undefined, amount: amount.value });
+  const controls = () => [name, category, half, amount].filter(Boolean);
+  const values = () => ({
+    name: name.value,
+    categoryId: category ? category.value : undefined,
+    half: half ? half.value : undefined,
+    amount: amount.value,
+  });
 
   function say(text, error = false) {
     clearTimeout(timer);
@@ -512,6 +608,7 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
         name: result.name,
         amount: result.amount,
         categoryId: result.category_id,
+        half: result.half,
         spent: saved?.spent ?? 0,
       };
       legend.textContent = `${noun} ${saved.name}`;
@@ -586,6 +683,8 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
     /** Lo escrito en el monto, se haya guardado o no: la tarjeta de arriba
      * suma lo que se ve en la pantalla. */
     amount: () => parseAmount(amount.value) ?? 0,
+    /** La quincena elegida (1 o 2); sin quincenas, 1. */
+    half: () => (half ? Number(half.value) : 1),
     hasError: () => status.classList.contains("plan-row__status--error"),
   };
 
@@ -711,6 +810,8 @@ function planCard() {
   const items = h("span", { class: "plan-card__part plan-card__part--items" });
   const debts = h("span", { class: "plan-card__part plan-card__part--debts" });
   const legend = h("p", { class: "plan-card__legend" });
+  // Con quincenas: lo que queda por planear en cada una.
+  const halvesLine = h("p", { class: "plan-card__halves", hidden: true });
   const element = h(
     "section",
     { class: "plan-card", "aria-label": "Cuánto llevas planeado", hidden: true },
@@ -722,12 +823,26 @@ function planCard() {
     ),
     h("div", { class: "plan-card__bar", "aria-hidden": "true" }, items, debts),
     legend,
+    halvesLine,
   );
 
   return {
     element,
-    update(progress) {
+    update(progress, halves = []) {
       const { state } = progress;
+      halvesLine.hidden = halves.length === 0;
+      replace(
+        halvesLine,
+        ...halves.map((row) =>
+          h(
+            "span",
+            { class: row.left < 0 ? "over" : "" },
+            `${HALF_NAMES[row.half]}: `,
+            row.left < 0 ? "te pasas por " : "queda ",
+            h("span", { class: "figure" }, formatPesos(Math.abs(row.left))),
+          ),
+        ),
+      );
       element.hidden = false;
       element.classList.toggle("plan-card--over", state === "over");
       planned.textContent = formatPesos(progress.planned);
@@ -762,6 +877,155 @@ function planCard() {
   };
 }
 
+/** Cómo planea el espacio (día de pago, por mes o por quincenas) y el botón
+ * que lleva a cambiarlo en Espacio, directo a su sección, con regreso a
+ * Planear. */
+function planSettings(app) {
+  return h(
+    "div",
+    { class: "plan-settings" },
+    h("p", {}, planningText(app.space)),
+    h(
+      "a",
+      {
+        class: "button button--quiet",
+        href: "/espacio",
+        onClick: () => app.drafts.set("space-focus", { section: "cycle", back: "/mes/planear" }),
+      },
+      "Cambiar día de pago o quincenas",
+    ),
+  );
+}
+
+/** "Los gastos cuentan en diciembre desde el…": la fecha desde la que un
+ * gasto cuenta en el presupuesto del mes que se planea (no su día 1).
+ * Por defecto es el día de pago; si este mes se cerró otro día, se elige
+ * aquí. Antes de guardar se ve qué gastos cambian de mes. */
+function monthStartBlock(app, base, period, onSaved) {
+  const url = `${base}/months/${period}`;
+  const input = h("input", { class: "input", type: "date", name: "starts_on" });
+  const note = h("p", { class: "muted" });
+  const preview = h("div", { class: "month-start__preview", "aria-live": "polite", hidden: true });
+  const block = h(
+    "section",
+    { class: "month-start stack", "aria-labelledby": "month-start-title" },
+    h("h2", { class: "label", id: "month-start-title" }, "¿Desde cuándo cuenta este presupuesto?"),
+    h(
+      "label",
+      { class: "month-start__row" },
+      h("span", {}, `Los gastos cuentan en ${monthName(period)} desde el`),
+      input,
+    ),
+    note,
+    preview,
+  );
+  let month = null;
+
+  function paintNote() {
+    const previous = monthName(month.previous_period);
+    const end = new Date(`${month.starts_on}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() - 1);
+    const pay = month.chosen
+      ? ` Por tu día de pago sería desde el ${formatDayShort(month.suggested_starts_on)}.`
+      : " Es tu día de pago.";
+    note.textContent = `Lo que gastaste hasta el ${formatDayShort(end.toISOString().slice(0, 10))} cuenta en ${previous}.${pay}`;
+  }
+
+  function reset() {
+    input.value = month.starts_on;
+    preview.hidden = true;
+    preview.replaceChildren();
+  }
+
+  const list = (rows) =>
+    h(
+      "ul",
+      { class: "month-start__list" },
+      rows.map((row) =>
+        h(
+          "li",
+          {},
+          h("span", {}, `${row.name} · ${formatDayShort(row.spent_on)}`),
+          h("span", { class: "figure" }, formatPesos(row.amount)),
+        ),
+      ),
+    );
+
+  async function showPreview() {
+    if (!input.value || input.value === month.starts_on) return reset();
+    preview.hidden = false;
+    replace(preview, h("div", { class: "loading", "aria-hidden": "true" }));
+    let result;
+    try {
+      result = await app.api.get(`${url}/start-preview`, { starts_on: input.value });
+    } catch (error) {
+      replace(preview, h("p", { class: "error" }, error.message));
+      return;
+    }
+    if (input.value !== result.starts_on) return;
+    const target = monthName(result.target);
+    const total = result.moving.reduce((sum, row) => sum + row.amount, 0);
+    const save = h(
+      "button",
+      {
+        type: "button",
+        class: "button",
+        "data-sends": true,
+        onClick: async () => {
+          if (!app.connection.online()) return app.notices.show({ text: OFFLINE_SAVE, kind: "error" });
+          save.disabled = true;
+          try {
+            const done = await app.api.put(`${url}/start`, { starts_on: result.starts_on });
+            const moved = done.moved === 1 ? "Se movió 1 gasto." : done.moved ? `Se movieron ${done.moved} gastos.` : "";
+            app.notices.show({
+              text: `Los gastos cuentan en ${monthName(period)} desde el ${formatDay(result.starts_on)}. ${moved}`.trim(),
+              seconds: 8,
+            });
+            onSaved();
+          } catch (error) {
+            save.disabled = false;
+            app.notices.show({ text: error.message, kind: "error", seconds: 0 });
+          }
+        },
+      },
+      "Guardar fecha",
+    );
+    replace(
+      preview,
+      result.moving.length
+        ? h(
+            "p",
+            {},
+            `Al guardar, pasan a ${target} ${result.moving.length === 1 ? "1 gasto" : `${result.moving.length} gastos`} sin rubro (${formatPesos(total)}):`,
+          )
+        : h("p", {}, "Ningún gasto sin rubro cambia de mes."),
+      result.moving.length > 0 && list(result.moving),
+      result.kept.length > 0 &&
+        h("p", { class: "muted" }, `Se quedan en ${monthName(result.source)} porque van en un rubro de allá:`),
+      result.kept.length > 0 && list(result.kept),
+      result.moving_withdrawals > 0 &&
+        h("p", { class: "muted" }, `También pasan a ${target} ${formatPesos(result.moving_withdrawals)} retirados del ahorro.`),
+      h(
+        "div",
+        { class: "cluster" },
+        save,
+        h("button", { type: "button", class: "button button--link", onClick: reset }, "Cancelar"),
+      ),
+    );
+  }
+
+  input.addEventListener("change", showPreview);
+  app.api
+    .get(url)
+    .then((info) => {
+      month = info;
+      paintNote();
+      reset();
+    })
+    .catch((error) => replace(block, h("p", { class: "error" }, error.message)));
+  return block;
+}
+
 export async function renderPlan(main, app) {
   const base = `/spaces/${app.space.id}`;
   const [categories, cards] = await Promise.all([
@@ -769,18 +1033,36 @@ export async function renderPlan(main, app) {
     app.api.get(`${base}/cards`),
   ]);
   const title = h("h1", { "aria-live": "polite" });
+  const planRange = h("p", { class: "month-range" });
+  // La fecha de inicio del mes que se planea; cambia con el mes.
+  const startSlot = h("div");
   const body = h("div", { class: "screen" });
   const pending = new Set();
   const progressCard = planCard();
   let rows = [];
   let debtTotal = 0;
+  // Las quincenas del mes (vacía si se planea por mes) con la deuda de las
+  // tarjetas que vence en cada una, que sale del resumen.
+  let halves = [];
 
   /** Los renglones que siguen en la pantalla: uno quitado ya no cuenta. */
   const liveRows = () => rows.filter((row) => row.element.isConnected);
   const sumOf = (kind) =>
     liveRows().reduce((total, row) => total + (row.kind === kind ? row.amount() : 0), 0);
+  const sumOfHalf = (kind, half) =>
+    liveRows().reduce((total, row) => total + (row.kind === kind && row.half() === half ? row.amount() : 0), 0);
   const refreshCard = () =>
-    progressCard.update(planProgress({ income: sumOf("income"), items: sumOf("item"), debts: debtTotal }));
+    progressCard.update(
+      planProgress({ income: sumOf("income"), items: sumOf("item"), debts: debtTotal }),
+      halvesProgress(
+        halves.map((row) => ({
+          half: row.half,
+          income: sumOfHalf("income", row.half),
+          items: sumOfHalf("item", row.half),
+          debts: row.debts,
+        })),
+      ),
+    );
 
   const done = h(
     "button",
@@ -810,8 +1092,10 @@ export async function renderPlan(main, app) {
     h(
       "div",
       { class: "screen" },
-      monthHead(app, h("div", {}, h("p", { class: "label" }, "Planear"), title), load),
+      monthHead(app, h("div", {}, h("p", { class: "label" }, "Planear"), title, planRange), load),
       h("div", { class: "cluster" }, done),
+      planSettings(app),
+      startSlot,
       h("p", { class: "muted" }, "Cada renglón se guarda al salir de él, o con el + de la derecha."),
       body,
       // Al final y fija abajo (CSS): se ve mientras se añaden rubros.
@@ -824,18 +1108,23 @@ export async function renderPlan(main, app) {
   function paint(summary) {
     const period = summary.period;
     title.textContent = capitalize(formatMonth(period));
+    planRange.textContent = rangeOf(summary);
+    planRange.hidden = !planRange.textContent;
+    replace(startSlot, monthStartBlock(app, base, period, load));
     app.setMonth(period);
     // Las categorías Ahorro: sus rubros no tienen gastos (spec 013).
     const savingsIds = new Set(
       summary.categories.filter((row) => isSavingsName(row.name)).map((row) => row.category_id),
     );
     debtTotal = summary.total.debts;
+    halves = summary.halves ?? [];
     const ctx = {
       app,
       base,
       period,
       pending,
       savingsIds,
+      halves,
       // Quitar un renglón puede dejar la lista sin el del "+".
       onChange: () => {
         placeAdd("income");
@@ -849,6 +1138,7 @@ export async function renderPlan(main, app) {
           const fresh = await app.api.get(`${base}/summary`, { period });
           if (app.drafts.get("period") !== period) return;
           debtTotal = fresh.total.debts;
+          halves = fresh.halves ?? [];
           refreshCard();
         } catch {
           // La tarjeta se queda con la deuda anterior; el extracto sí se guardó.
@@ -870,7 +1160,9 @@ export async function renderPlan(main, app) {
     const incomes = h(
       "div",
       { class: "plan-rows" },
-      summary.incomes.map((row) => make("income", { id: row.id, name: row.name, amount: row.amount }).element),
+      summary.incomes.map(
+        (row) => make("income", { id: row.id, name: row.name, amount: row.amount, half: row.half }).element,
+      ),
     );
     const items = h(
       "div",
@@ -882,6 +1174,7 @@ export async function renderPlan(main, app) {
             name: row.name,
             categoryId: row.category_id,
             amount: row.planned,
+            half: row.half,
             spent: row.spent,
           }).element,
       ),

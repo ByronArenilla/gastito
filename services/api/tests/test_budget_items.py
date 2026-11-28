@@ -85,6 +85,7 @@ def test_creating_an_item_returns_it(client: TestClient, ana) -> None:
         "name": "Mercado",
         "category_id": comida,
         "amount": 800000,
+        "half": 1,
     }
 
 

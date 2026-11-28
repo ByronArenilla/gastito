@@ -66,7 +66,7 @@ def create_income(
     db: Annotated[Session, Depends(get_db)],
 ) -> IncomeOut:
     """Crea un ingreso en el mes `period`; cualquier miembro puede (RF-10)."""
-    period_start, _ = dates.period_bounds(data.period)
+    period_start, _ = dates.period_bounds(data.period or space.cycle.current())
     if stored := stored_name(db, Income, space.id, period_start, data.name):
         raise duplicate(stored, period_start)
 
@@ -75,6 +75,7 @@ def create_income(
         period_start=period_start,
         name=data.name,
         amount=data.amount,
+        half=data.half,
     )
     db.add(income)
     commit_or_duplicate(db, income, data.name)

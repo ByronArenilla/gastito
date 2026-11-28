@@ -145,7 +145,7 @@ def november(session: Session, space: Space, user: User) -> dict:
 def test_spent_by_item_adds_only_planned_expenses_of_the_month(
     session: Session, space: Space, november: dict
 ) -> None:
-    spent = spent_by_item(session, space.id, *NOVEMBER)
+    spent = spent_by_item(session, space.id, NOVEMBER[0])
 
     assert spent == {
         november["arriendo"].id: 1_500_000,
@@ -157,7 +157,7 @@ def test_spent_by_item_adds_only_planned_expenses_of_the_month(
 def test_spent_by_category_adds_planned_and_unplanned(
     session: Session, space: Space, november: dict
 ) -> None:
-    spent = spent_by_category(session, space.id, *NOVEMBER)
+    spent = spent_by_category(session, space.id, NOVEMBER[0])
 
     assert spent == {
         november["hogar"].id: 1_500_000,
@@ -176,7 +176,12 @@ def test_the_summary_of_the_month(
 
     assert summary["period"] == "2026-11"
     assert summary["incomes"] == [
-        {"id": november["salario"].id, "name": "Salario", "amount": 5_000_000}
+        {
+            "id": november["salario"].id,
+            "name": "Salario",
+            "amount": 5_000_000,
+            "half": 1,
+        }
     ]
     assert summary["budget_items"] == [
         {
@@ -186,6 +191,7 @@ def test_the_summary_of_the_month(
             "planned": 1_500_000,
             "spent": 1_500_000,
             "remaining": 0,
+            "half": 1,
         },
         {
             "id": november["mercado"].id,
@@ -194,6 +200,7 @@ def test_the_summary_of_the_month(
             "planned": 800_000,
             "spent": 812_000,
             "remaining": -12_000,
+            "half": 1,
         },
     ]
     assert summary["categories"] == [
