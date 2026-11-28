@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  halvesProgress,
   missingText,
   needsConfirm,
   planProgress,
@@ -153,4 +154,41 @@ test("sin ingresos no hay porcentaje ni división por cero", () => {
     shares: { items: 0, debts: 0 },
   });
   assert.equal(planProgress({ income: 0, items: 300000, debts: 0 }).state, "no-income");
+});
+
+test("con quincenas, el renglón envía su quincena", () => {
+  const row = { name: "Arriendo", categoryId: "1", amount: "1.000.000", half: "2" };
+
+  assert.deepEqual(rowRequest("item", null, row, "2026-11").body, {
+    period: "2026-11",
+    name: "Arriendo",
+    category_id: 1,
+    amount: 1000000,
+    half: 2,
+  });
+  const saved = { id: 7, name: "Arriendo", categoryId: 1, amount: 1000000, half: 2 };
+  assert.equal(rowRequest("item", saved, row, "2026-11").action, "none");
+  assert.deepEqual(rowRequest("item", saved, { ...row, half: "1" }, "2026-11").body, { half: 1 });
+});
+
+test("sin quincenas, el renglón no envía quincena", () => {
+  const row = { name: "Sueldo", amount: "3.000.000" };
+
+  assert.deepEqual(rowRequest("income", null, row, "2026-11").body, {
+    period: "2026-11",
+    name: "Sueldo",
+    amount: 3000000,
+  });
+});
+
+test("lo que sobra de la primera quincena pasa a la segunda", () => {
+  const halves = halvesProgress([
+    { half: 1, income: 1500000, items: 1300000, debts: 0 },
+    { half: 2, income: 1500000, items: 900000, debts: 600000 },
+  ]);
+
+  assert.deepEqual(halves, [
+    { half: 1, left: 200000 },
+    { half: 2, left: 200000 },
+  ]);
 });

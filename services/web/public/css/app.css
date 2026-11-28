@@ -981,6 +981,18 @@ button {
   font-size: var(--size-label);
 }
 
+/* Separa los rubros del mes siguiente: un gasto que ya estaba planeado allá
+   cuenta allá. */
+.suggestions__group {
+  padding: var(--space-2) var(--gutter) var(--space-1)
+    calc(var(--gutter) + var(--label-column) + var(--space-3));
+  border-top: var(--rule-width) solid var(--rule);
+  color: var(--muted);
+  font-size: var(--size-label);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 /* El mes de pago y las cuotas antes de guardar (RF-11). */
 .note {
   padding: var(--space-3) 0;
@@ -1466,6 +1478,68 @@ dialog::backdrop {
   grid-template-columns: 1fr 1fr;
 }
 
+/* El rango de días del mes cuando el espacio cobra un día distinto del 1:
+   "25 nov – 24 dic". */
+.month-range {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--size-label);
+}
+
+/* Las dos quincenas del mes, lado a lado desde 640 px. Lo que sobra de la
+   primera pasa a la segunda. */
+.halves {
+  display: grid;
+  gap: var(--space-3);
+}
+
+@media (min-width: 640px) {
+  .halves {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.half {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-3);
+  border: var(--rule-width) solid var(--rule);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.half--current {
+  border-color: var(--ink);
+}
+
+.half h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.half__now {
+  padding: 0 var(--space-1);
+  border: var(--rule-width) solid var(--ink);
+  border-radius: var(--radius);
+  color: var(--ink);
+}
+
+.half__range,
+.half__note {
+  color: var(--muted);
+  font-size: var(--size-label);
+}
+
+.half__figure {
+  font-family: var(--font-figures);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
 .bucket {
   display: grid;
   justify-items: center;
@@ -1682,6 +1756,45 @@ dialog::backdrop {
   grid-template-columns: minmax(0, 3.4fr) minmax(0, 1.2fr) auto var(--touch);
 }
 
+/* Con quincenas, cada renglón lleva su selector de quincena antes del monto. */
+.plan-row--halves,
+.plan-rows > .plan-row--halves {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1.2fr) auto var(--touch);
+}
+
+.plan-row--income.plan-row--halves,
+.plan-rows > .plan-row--income.plan-row--halves {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1.4fr) minmax(0, 1.2fr) auto var(--touch);
+}
+
+/* Al llegar desde Planear, la sección queda con aire arriba: en el celular
+   la barra superior no tapa su título. */
+#cycle-settings {
+  scroll-margin-top: var(--space-8);
+}
+
+/* Cómo planea el espacio, arriba de Planear, con el botón que lleva a
+   cambiarlo en Espacio: una franja que se ve sin buscarla. */
+.plan-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: var(--rule-width) solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--field);
+}
+
+/* Lo que queda por planear en cada quincena, bajo la barra de Planear. */
+.plan-card__halves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--size-label);
+}
+
 /* El "+" del último renglón: guarda ese renglón y abre el siguiente. Un
    botón cuadrado en tinta, del tamaño de un toque. */
 .add {
@@ -1884,6 +1997,30 @@ dialog::backdrop {
 
   .plan-row--income.plan-row--last .plan-row__name {
     grid-column: 1;
+  }
+
+  /* Con quincenas, en el celular: categoría y quincena en un renglón, y el
+     monto con "Quitar" en el siguiente. */
+  .plan-row--halves,
+  .plan-rows > .plan-row--halves {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+
+  .plan-row--income.plan-row--halves,
+  .plan-rows > .plan-row--income.plan-row--halves {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+
+  .plan-row--income.plan-row--halves .plan-row__name {
+    grid-column: 1 / -1;
+  }
+
+  .plan-row--income.plan-row--halves.plan-row--last > .add {
+    grid-column: 3;
+  }
+
+  .plan-row--income.plan-row--halves.plan-row--last .plan-row__name {
+    grid-column: 1 / 3;
   }
 }
 

@@ -11,7 +11,8 @@
 // Con un rubro elegido aparece "Detalle", opcional (spec 033): dice en qué se
 // fue esa parte del rubro ("Viaje" · "Hospedaje") y viaja en `description`.
 
-import { monthName, periodOf } from "./format.js";
+import { cyclePeriodOf } from "./cycle.js";
+import { monthName, shiftPeriod } from "./format.js";
 import { isSavingsName } from "./withdrawals.js";
 
 /** Cuotas que se eligen con un toque (RF-12); las demás, de 1 a 48, se
@@ -104,15 +105,24 @@ export function typeDescription(form, text) {
   return keepsItem ? { ...form, description: text } : { ...form, description: text, itemId: null, itemPeriod: null };
 }
 
-/** El mes del gasto: el de la fecha elegida, o el actual si es "Hoy". */
-export function formPeriod(form, currentPeriod) {
-  return form.date ? periodOf(form.date) : currentPeriod;
+/** El mes del gasto: el de la fecha elegida con el día de pago del espacio
+ * (`cycleDay`), o el actual si es "Hoy". */
+export function formPeriod(form, currentPeriod, cycleDay = 1) {
+  return form.date ? cyclePeriodOf(form.date, cycleDay) : currentPeriod;
 }
 
-/** Cambia la fecha (`null` es "Hoy"); un rubro de otro mes se suelta (RF-9). */
-export function changeDate(form, date, currentPeriod) {
+/** Los meses cuyos rubros puede usar un gasto del mes `period`: el suyo y el
+ * siguiente, por si ya estaba en el plan de allá. */
+export function itemPeriods(period) {
+  return [period, shiftPeriod(period, 1)];
+}
+
+/** Cambia la fecha (`null` es "Hoy"); un rubro que ya no es del mes del gasto
+ * ni del siguiente se suelta (RF-9). */
+export function changeDate(form, date, currentPeriod, cycleDay = 1) {
   const next = { ...form, date };
-  if (next.itemId !== null && next.itemPeriod !== formPeriod(next, currentPeriod)) {
+  const allowed = itemPeriods(formPeriod(next, currentPeriod, cycleDay));
+  if (next.itemId !== null && !allowed.includes(next.itemPeriod)) {
     return { ...next, itemId: null, itemPeriod: null };
   }
   return next;
@@ -249,7 +259,8 @@ export function formFromExpense(expense, items) {
     // Con rubro, la descripción guardada es su detalle (spec 033, RF-9).
     detail: expense.budget_item_id !== null ? (expense.description ?? "") : "",
     itemId: expense.budget_item_id,
-    itemPeriod: expense.budget_item_id !== null ? periodOf(expense.spent_on) : null,
+    // El mes del rubro es el mes en que cuenta el gasto, que guarda la API.
+    itemPeriod: expense.budget_item_id !== null ? (expense.period ?? expense.spent_on.slice(0, 7)) : null,
     categoryId: expense.category_id,
     date: expense.spent_on,
     cardId: expense.card_id,

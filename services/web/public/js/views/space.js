@@ -3,7 +3,9 @@
 // otro, la cuenta y la guía para fijar la app viven en el perfil
 // (profile.js) y en Mi cuenta (account.js).
 import { categoryRequest } from "../categories.js";
+import { HALF_NAMES, MIN_HALF_DAYS, cycleBounds, cyclePeriodOf, halfDaysApart, rangeText } from "../cycle.js";
 import { h } from "../dom.js";
+import { formatMonth } from "../format.js";
 import { needsVerification } from "../profile.js";
 import { createSpace, leaveSpace, shareInvitation } from "../spaces.js";
 import { OFFLINE_SAVE, clearErrors, field, formError, nameConflict, setBusy, showErrors } from "./form.js";
@@ -27,6 +29,153 @@ function currentSection(app) {
     app.spaces.length > 1 &&
       h("p", { class: "muted" }, "Para pasar a otro de tus espacios, abre tu perfil."),
   );
+}
+
+/** El día del segundo pago que se propone: unos 15 días después del primero
+ * (el 1 → el 16; el 25 → el 10; el 15 → el 30). */
+function suggestedSecondDay(day) {
+  return ((day + 14) % 30) + 1;
+}
+
+/** El primer día con número `day` desde `start` (o el último del mes si no lo
+ * tiene), como en la API. */
+function firstDayNumbered(start, day) {
+  const [year, month] = start.split("-").map(Number);
+  const inMonth = (y, m) => {
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(Math.min(day, last)).padStart(2, "0")}`;
+  };
+  const candidate = inMonth(year, month);
+  if (candidate > start) return candidate;
+  return month === 12 ? inMonth(year + 1, 1) : inMonth(year, month + 1);
+}
+
+function dayBefore(iso) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+/** Cómo queda el mes de hoy con los días elegidos, para verlo antes de
+ * guardar: "Diciembre 2026: 25 nov – 24 dic". */
+function cyclePreview(cycleDay, secondDay) {
+  const today = new Date().toLocaleDateString("en-CA");
+  const period = cyclePeriodOf(today, cycleDay);
+  const [start, end] = cycleBounds(period, cycleDay);
+  const name = formatMonth(period);
+  const lines = [`${name.charAt(0).toUpperCase()}${name.slice(1)}: ${rangeText(start, dayBefore(end))}`];
+  if (secondDay !== null) {
+    const second = firstDayNumbered(start, secondDay);
+    lines.push(
+      `${HALF_NAMES[1]}: ${rangeText(start, dayBefore(second))} · ${HALF_NAMES[2]}: ${rangeText(second, dayBefore(end))}`,
+    );
+  }
+  return lines;
+}
+
+/** El mes del espacio (día de pago) y si se planea por quincenas. Con
+ * `back`, quien llegó desde Planear vuelve con un toque. */
+function cycleSection(app, { back = null } = {}) {
+  const days = (selected) =>
+    Array.from({ length: 31 }, (_, index) =>
+      h("option", { value: String(index + 1), selected: index + 1 === selected }, `Día ${index + 1}`),
+    );
+  const cycleDay = h("select", { class: "select", name: "cycle_day" }, days(app.space.cycle_day ?? 1));
+  const planning = h(
+    "select",
+    { class: "select", name: "planning" },
+    h("option", { value: "month", selected: app.space.second_half_day == null }, "Por mes"),
+    h("option", { value: "halves", selected: app.space.second_half_day != null }, "Por quincenas"),
+  );
+  const secondDay = h(
+    "select",
+    { class: "select", name: "second_half_day" },
+    days(app.space.second_half_day ?? suggestedSecondDay(app.space.cycle_day ?? 1)),
+  );
+  const secondRow = field({
+    id: "second-day",
+    label: "Segundo pago",
+    control: secondDay,
+    hint: "Día en que empieza la segunda quincena.",
+  });
+  const preview = h("div", { class: "info", "aria-live": "polite" });
+  const submit = h("button", { class: "button button--quiet", type: "submit", "data-sends": true }, "Guardar");
+  const goBack =
+    back &&
+    h("a", { class: "button button--link", href: back }, back === "/mes/planear" ? "Volver a Planear" : "Volver");
+
+  const chosen = () => ({
+    cycle_day: Number(cycleDay.value),
+    second_half_day: planning.value === "halves" ? Number(secondDay.value) : null,
+  });
+  function paint() {
+    secondRow.hidden = planning.value !== "halves";
+    const { cycle_day: day, second_half_day: second } = chosen();
+    const tooClose = second !== null && halfDaysApart(day, second) < MIN_HALF_DAYS;
+    preview.replaceChildren(
+      ...(tooClose
+        ? [h("p", {}, `Los dos pagos deben estar al menos a ${MIN_HALF_DAYS} días.`)]
+        : cyclePreview(day, second).map((line) => h("p", {}, line))),
+    );
+  }
+  cycleDay.addEventListener("change", () => {
+    // Al cambiar el primer pago, el segundo se mueve con él si no se había
+    // planeado por quincenas todavía.
+    if (app.space.second_half_day == null) secondDay.value = String(suggestedSecondDay(Number(cycleDay.value)));
+    paint();
+  });
+  planning.addEventListener("change", paint);
+  secondDay.addEventListener("change", paint);
+
+  const form = h(
+    "form",
+    {
+      class: "stack",
+      novalidate: true,
+      onSubmit: async (event) => {
+        event.preventDefault();
+        clearErrors(form);
+        if (!app.connection.online()) return showErrors(form, { message: OFFLINE_SAVE });
+        setBusy(submit, true, "Guardando…");
+        try {
+          const space = await app.api.patch(`/spaces/${app.space.id}`, chosen());
+          app.spaces = app.spaces.map((row) => (row.id === space.id ? space : row));
+          app.useSpace(space);
+          // El mes elegido y lo escrito en Registrar eran del ciclo anterior.
+          app.drafts.clear("period");
+          app.drafts.clear("record");
+          app.notices.show({
+            text: "Guardado. Lo que ya registraste se queda en el mes en que estaba.",
+            seconds: back ? 15 : 8,
+            action: back && { label: "Volver a Planear", onClick: () => app.navigate(back) },
+          });
+        } catch (error) {
+          showErrors(form, error);
+        } finally {
+          setBusy(submit, false, "Guardando…");
+        }
+      },
+    },
+    h("h2", {}, "Mes y quincenas"),
+    h(
+      "p",
+      { class: "muted" },
+      "Si te pagan el 25, el mes va del 25 al 24: un gasto del 27 de noviembre cuenta en diciembre.",
+    ),
+    formError(),
+    h(
+      "div",
+      { class: "rows" },
+      field({ id: "cycle-day", label: "Día de pago", control: cycleDay, hint: "Con el día 1, es el mes calendario." }),
+      field({ id: "planning", label: "Planeas", control: planning }),
+      secondRow,
+    ),
+    preview,
+    h("div", { class: "cluster" }, submit, goBack),
+  );
+  form.id = "cycle-settings";
+  paint();
+  return form;
 }
 
 function shareSection(app) {
@@ -280,17 +429,25 @@ export async function renderSpace(main, app) {
   const focus = app.drafts.get("space-focus");
   app.drafts.clear("space-focus");
   const toCategories = focus?.section === "categories";
+  // "Cambiar día de pago o quincenas" en Planear trae aquí, a su sección.
+  const toCycle = focus?.section === "cycle";
   main.append(
     h(
       "div",
       { class: "screen spaced" },
       currentSection(app),
+      cycleSection(app, { back: toCycle ? focus.back : null }),
       categoriesSection(app, { back: toCategories ? focus.back : null }),
       shareSection(app),
       createSection(app),
       app.spaces.length > 1 && leaveSection(app),
     ),
   );
+  if (toCycle) {
+    const section = main.querySelector("#cycle-settings");
+    section?.scrollIntoView({ block: "start" });
+    section?.querySelector("select")?.focus({ preventScroll: true });
+  }
   if (toCategories) {
     const name = main.querySelector("#category-name");
     name?.scrollIntoView({ block: "center" });

@@ -13,6 +13,7 @@ import {
   formFromExpense,
   formName,
   formPeriod,
+  itemPeriods,
   kindOf,
   lockFor,
   missing,
@@ -27,14 +28,7 @@ import {
   typeDescription,
   usesItems,
 } from "../expense-form.js";
-import {
-  formatDay,
-  formatNumber,
-  formatPesos,
-  monthName,
-  parseAmount,
-  periodOf,
-} from "../format.js";
+import { formatDay, formatNumber, formatPesos, monthName, parseAmount } from "../format.js";
 import { OFFLINE_SAVE, clearErrors, field, formError, setBusy, showErrors } from "./form.js";
 import { categoryPicker } from "./picker.js";
 import { buildNewWithdrawal } from "./withdrawal.js";
@@ -129,7 +123,10 @@ function choice(options, { full = false, label, onPick }) {
 export async function buildRecordForm(app, data, { initial, onSubmit, submitLabel, busyLabel, locked = null }) {
   let form = initial;
   const isLocked = (name) => locked?.fields.has(name) ?? false;
-  const period = () => formPeriod(form, data.currentPeriod);
+  // Día de pago del espacio: con pago el 25, un gasto del 27 de noviembre es
+  // de diciembre.
+  const cycleDay = app.space.cycle_day ?? 1;
+  const period = () => formPeriod(form, data.currentPeriod, cycleDay);
   let simulationTimer = null;
   let simulationCount = 0;
 
@@ -327,7 +324,7 @@ export async function buildRecordForm(app, data, { initial, onSubmit, submitLabe
     hidden: true,
     // Solo una ayuda: la regla de no aceptar fechas futuras es de la API.
     max: new Date().toLocaleDateString("en-CA"),
-    onChange: () => update(changeDate(form, dateInput.value || null, data.currentPeriod)),
+    onChange: () => update(changeDate(form, dateInput.value || null, data.currentPeriod, cycleDay)),
   });
   const dateToggle = h("button", {
     type: "button",
@@ -335,7 +332,7 @@ export async function buildRecordForm(app, data, { initial, onSubmit, submitLabe
     onClick: () => {
       if (form.date) {
         dateInput.value = "";
-        update(changeDate(form, null, data.currentPeriod));
+        update(changeDate(form, null, data.currentPeriod, cycleDay));
       } else {
         dateInput.hidden = false;
         dateLabel.hidden = true;
@@ -412,35 +409,48 @@ export async function buildRecordForm(app, data, { initial, onSubmit, submitLabe
       what.setAttribute("aria-expanded", "false");
       return;
     }
-    const items = suggestItems(await data.items(period()), form.description);
-    const show = open !== false && form.itemId === null && items.length > 0;
-    suggestions.replaceChildren(
-      ...items.map((item) =>
+    // Los rubros del mes del gasto y, aparte, los del mes siguiente: un gasto
+    // que ya estaba en el plan de allá cuenta allá.
+    const [own, following] = itemPeriods(period());
+    const [ownItems, nextItems] = (await Promise.all([data.items(own), data.items(following)])).map(
+      (list) => suggestItems(list, form.description),
+    );
+    const total = ownItems.length + nextItems.length;
+    const show = open !== false && form.itemId === null && total > 0;
+    const option = (item, itemPeriod) =>
+      h(
+        "li",
+        {},
         h(
-          "li",
-          {},
-          h(
-            "button",
-            {
-              type: "button",
-              onClick: () => {
-                update(chooseItem(form, item, period()));
-                what.value = form.description;
-                // El detalle queda a un toque: se escribe o se sigue de largo.
-                detail.focus();
-              },
+          "button",
+          {
+            type: "button",
+            onClick: () => {
+              update(chooseItem(form, item, itemPeriod));
+              what.value = form.description;
+              // El detalle queda a un toque: se escribe o se sigue de largo.
+              detail.focus();
             },
-            h("b", {}, item.name),
-            h("span", { class: item.remaining < 0 ? "figure over" : "figure" }, remainingText(item)),
-            h("small", {}, `${data.categoryName(item.category_id)} · planeado ${formatPesos(item.planned)}`),
-          ),
+          },
+          h("b", {}, item.name),
+          h("span", { class: item.remaining < 0 ? "figure over" : "figure" }, remainingText(item)),
+          h("small", {}, `${data.categoryName(item.category_id)} · planeado ${formatPesos(item.planned)}`),
         ),
-      ),
+      );
+    suggestions.replaceChildren(
+      ...ownItems.map((item) => option(item, own)),
+      ...(nextItems.length > 0
+        ? [h("li", { class: "suggestions__group", role: "presentation" }, `Ya planeado para ${monthName(following)}`)]
+        : []),
+      ...nextItems.map((item) => option(item, following)),
     );
     suggestions.hidden = !show;
     what.setAttribute("aria-expanded", String(show));
+    const count = (n) => `${n} ${n === 1 ? "rubro" : "rubros"}`;
     suggestionsStatus.textContent = show
-      ? `${items.length} ${items.length === 1 ? "rubro" : "rubros"} de ${monthName(period())}`
+      ? nextItems.length
+        ? `${count(ownItems.length)} de ${monthName(own)} y ${count(nextItems.length)} de ${monthName(following)}`
+        : `${count(ownItems.length)} de ${monthName(own)}`
       : "";
   }
 
@@ -504,11 +514,14 @@ export async function buildRecordForm(app, data, { initial, onSubmit, submitLabe
     dateInput.hidden = true;
     dateToggle.textContent = form.date ? "Volver a hoy" : "Cambiar fecha";
 
-    data.items(period()).then((items) => {
+    const itemPeriod = form.itemPeriod ?? period();
+    data.items(itemPeriod).then((items) => {
       const item = usesItems(form) ? items.find((candidate) => candidate.id === form.itemId) : null;
       itemInfo.hidden = !item;
       if (item) {
-        itemInfo.textContent = `Rubro de ${monthName(period())} · ${data.categoryName(item.category_id)} · ${remainingText(item)}`;
+        // Un rubro del mes siguiente lo dice: el gasto contará allá.
+        const where = itemPeriod === period() ? `Rubro de ${monthName(itemPeriod)}` : `Cuenta en ${monthName(itemPeriod)}`;
+        itemInfo.textContent = `${where} · ${data.categoryName(item.category_id)} · ${remainingText(item)}`;
       }
       paintSuggestions(document.activeElement === what);
     });
@@ -555,8 +568,8 @@ export async function renderRecord(main, app) {
       const expense = await app.api.post(`${data.base}/expenses`, buildExpense(form));
       const name = formName(form) || data.categoryName(expense.category_id);
       announce(app, data, expense, name);
-      const recordedPeriod = formPeriod(form, data.currentPeriod);
-      await data.refresh(recordedPeriod);
+      // El mes en que contó lo dice la API: el de la fecha o el del rubro.
+      await data.refresh(expense.period ?? formPeriod(form, data.currentPeriod, app.space.cycle_day ?? 1));
       recordForm.reset(afterRecord(form));
       app.drafts.set(DRAFT, recordForm.form);
       recordForm.focus();
@@ -622,14 +635,14 @@ export async function renderEdit(main, app, { id }) {
   await data.load();
   const url = `${data.base}/expenses/${id}`;
   const expense = await app.api.get(url);
-  const items = await data.items(periodOf(expense.spent_on));
+  const items = await data.items((expense.period ?? expense.spent_on.slice(0, 7)));
   let lock = null;
   if (expense.card_id !== null) {
     const schedule = await app.api.get(`${url}/installments`);
     lock = lockFor(schedule.prepayments.length > 0, expense.id);
   }
   const backToList = () => {
-    app.drafts.set("period", periodOf(expense.spent_on));
+    app.drafts.set("period", (expense.period ?? expense.spent_on.slice(0, 7)));
     app.navigate("/gastos");
   };
 
@@ -687,7 +700,7 @@ export async function renderEdit(main, app, { id }) {
         {
           class: "button button--link",
           href: "/gastos",
-          onClick: () => app.drafts.set("period", periodOf(expense.spent_on)),
+          onClick: () => app.drafts.set("period", (expense.period ?? expense.spent_on.slice(0, 7))),
         },
         "Volver a Gastos",
       ),
