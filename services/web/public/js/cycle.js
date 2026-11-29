@@ -77,3 +77,16 @@ export function planningText(space) {
   if (hasHalves(space)) return `Planeas por quincenas · pagos el ${day} y el ${space.second_half_day}`;
   return day === 1 ? "Planeas por mes · del 1 al último día" : `Planeas por mes · te pagan el ${day}`;
 }
+
+/** Los gastos de la vista previa agrupados por el mes de `key`
+ * (`to_period` o `from_period`), en el orden en que aparecen, con su total. */
+export function groupMoves(rows, key) {
+  const groups = new Map();
+  for (const row of rows) {
+    const group = groups.get(row[key]) ?? { period: row[key], rows: [], total: 0 };
+    group.rows.push(row);
+    group.total += row.amount;
+    groups.set(row[key], group);
+  }
+  return [...groups.values()];
+}

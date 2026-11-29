@@ -16,7 +16,7 @@ import {
   parseAmount,
   shiftPeriod,
 } from "../format.js";
-import { HALF_NAMES, planningText, rangeText } from "../cycle.js";
+import { HALF_NAMES, groupMoves, planningText, rangeText } from "../cycle.js";
 import {
   halvesProgress,
   missingText,
@@ -951,20 +951,26 @@ function monthStartBlock(app, base, period, onSaved) {
       ),
     );
 
+  /** Qué cambia de mes con la fecha escrita. Con la misma fecha que ya
+   * tiene el mes, solo aparece si hay gastos fuera de su mes (por ejemplo,
+   * los registrados antes de poner el día de pago), para acomodarlos. */
   async function showPreview() {
-    if (!input.value || input.value === month.starts_on) return reset();
-    preview.hidden = false;
-    replace(preview, h("div", { class: "loading", "aria-hidden": "true" }));
+    if (!input.value) return reset();
+    const same = input.value === month.starts_on;
     let result;
     try {
       result = await app.api.get(`${url}/start-preview`, { starts_on: input.value });
     } catch (error) {
+      preview.hidden = false;
       replace(preview, h("p", { class: "error" }, error.message));
       return;
     }
     if (input.value !== result.starts_on) return;
-    const target = monthName(result.target);
-    const total = result.moving.reduce((sum, row) => sum + row.amount, 0);
+    if (same && result.moving.length === 0 && result.moving_withdrawals === 0) {
+      preview.hidden = true;
+      preview.replaceChildren();
+      return;
+    }
     const save = h(
       "button",
       {
@@ -988,28 +994,46 @@ function monthStartBlock(app, base, period, onSaved) {
           }
         },
       },
-      "Guardar fecha",
+      same ? "Acomodar gastos" : "Guardar fecha",
     );
+    const count = (n) => (n === 1 ? "1 gasto" : `${n} gastos`);
+    preview.hidden = false;
     replace(
       preview,
-      result.moving.length
-        ? h(
+      same
+        ? h("p", {}, `Con estas fechas, ${count(result.moving.length)} sin rubro están en otro mes del que les toca:`)
+        : h(
             "p",
             {},
-            `Al guardar, pasan a ${target} ${result.moving.length === 1 ? "1 gasto" : `${result.moving.length} gastos`} sin rubro (${formatPesos(total)}):`,
-          )
-        : h("p", {}, "Ningún gasto sin rubro cambia de mes."),
-      result.moving.length > 0 && list(result.moving),
-      result.kept.length > 0 &&
-        h("p", { class: "muted" }, `Se quedan en ${monthName(result.source)} porque van en un rubro de allá:`),
-      result.kept.length > 0 && list(result.kept),
+            result.moving.length ? "Al guardar, cambian de mes estos gastos sin rubro:" : "Ningún gasto sin rubro cambia de mes.",
+          ),
+      ...groupMoves(result.moving, "to_period").flatMap((group) => [
+        h("p", { class: "month-start__group" }, `Pasan a ${monthName(group.period)} (${formatPesos(group.total)}):`),
+        list(group.rows),
+      ]),
+      ...groupMoves(result.kept, "from_period").flatMap((group) => [
+        h("p", { class: "muted" }, `Se quedan en ${monthName(group.period)} porque van en un rubro de allá:`),
+        list(group.rows),
+      ]),
       result.moving_withdrawals > 0 &&
-        h("p", { class: "muted" }, `También pasan a ${target} ${formatPesos(result.moving_withdrawals)} retirados del ahorro.`),
+        h("p", { class: "muted" }, `También cambian de mes ${formatPesos(result.moving_withdrawals)} retirados del ahorro.`),
       h(
         "div",
         { class: "cluster" },
         save,
-        h("button", { type: "button", class: "button button--link", onClick: reset }, "Cancelar"),
+        !same &&
+          h(
+            "button",
+            {
+              type: "button",
+              class: "button button--link",
+              onClick: () => {
+                reset();
+                showPreview();
+              },
+            },
+            "Cancelar",
+          ),
       ),
     );
   }
@@ -1021,6 +1045,8 @@ function monthStartBlock(app, base, period, onSaved) {
       month = info;
       paintNote();
       reset();
+      // Si hay gastos fuera de su mes con estas fechas, se ofrece acomodarlos.
+      showPreview();
     })
     .catch((error) => replace(block, h("p", { class: "error" }, error.message)));
   return block;

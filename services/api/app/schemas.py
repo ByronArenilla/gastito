@@ -158,8 +158,11 @@ class MovingExpenseOut(BaseModel):
     id: int
     spent_on: date
     amount: int
-    # La descripción del gasto o, sin ella, su categoría.
+    # El rubro, la descripción del gasto o, sin ninguno, su categoría.
     name: str
+    # El mes en que estaba y el mes en que quedaría.
+    from_period: str
+    to_period: str
 
 
 class MonthStartPreviewOut(BaseModel):
@@ -168,12 +171,10 @@ class MonthStartPreviewOut(BaseModel):
     period: str
     starts_on: date
     previous_ends_on: date
-    # Los gastos pasan de `source` a `target`.
-    source: str
-    target: str
-    # Sin rubro: cambian de mes.
+    # Sin rubro: cambian de mes (de `from_period` a `to_period`).
     moving: list[MovingExpenseOut]
-    # Con rubro: se quedan en el mes de su rubro.
+    # Con rubro: se quedan en el mes de su rubro (`from_period`), aunque su
+    # fecha sea de `to_period`.
     kept: list[MovingExpenseOut]
     # Lo retirado del ahorro en esos días, que también cambia de mes.
     moving_withdrawals: int

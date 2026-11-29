@@ -5,6 +5,7 @@ import {
   cycleBounds,
   cyclePeriodOf,
   cycleText,
+  groupMoves,
   halfDaysApart,
   hasHalves,
   planningText,
@@ -59,4 +60,20 @@ test("lo que Planear dice de cómo planea el espacio", () => {
   assert.equal(planningText({ cycle_day: 1, second_half_day: null }), "Planeas por mes · del 1 al último día");
   assert.equal(planningText({ cycle_day: 25, second_half_day: null }), "Planeas por mes · te pagan el 25");
   assert.equal(planningText({ cycle_day: 25, second_half_day: 10 }), "Planeas por quincenas · pagos el 25 y el 10");
+});
+
+test("la vista previa agrupa los gastos por el mes al que van", () => {
+  const rows = [
+    { spent_on: "2026-10-27", amount: 1000, from_period: "2026-10", to_period: "2026-11" },
+    { spent_on: "2026-11-28", amount: 2000, from_period: "2026-11", to_period: "2026-12" },
+    { spent_on: "2026-10-29", amount: 3000, from_period: "2026-10", to_period: "2026-11" },
+  ];
+
+  assert.deepEqual(
+    groupMoves(rows, "to_period").map((group) => [group.period, group.rows.length, group.total]),
+    [
+      ["2026-11", 2, 4000],
+      ["2026-12", 1, 2000],
+    ],
+  );
 });
