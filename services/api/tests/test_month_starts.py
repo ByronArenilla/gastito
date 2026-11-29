@@ -146,26 +146,30 @@ def test_the_preview_says_what_changes_month(casa: Casa, before_planning: dict) 
         "period": "2026-12",
         "starts_on": "2026-11-30",
         "previous_ends_on": "2026-11-29",
-        "source": "2026-12",
-        "target": "2026-11",
         "moving": [
             {
                 "id": before_planning["taxi"]["id"],
                 "spent_on": "2026-11-26",
                 "amount": 25_000,
                 "name": "Taxi",
+                "from_period": "2026-12",
+                "to_period": "2026-11",
             },
             {
                 "id": before_planning["mercado"]["id"],
                 "spent_on": "2026-11-27",
                 "amount": 180_000,
                 "name": "Comida",
+                "from_period": "2026-12",
+                "to_period": "2026-11",
             },
             {
                 "id": before_planning["farmacia"]["id"],
                 "spent_on": "2026-11-29",
                 "amount": 45_000,
                 "name": "Farmacia",
+                "from_period": "2026-12",
+                "to_period": "2026-11",
             },
         ],
         "kept": [
@@ -174,6 +178,8 @@ def test_the_preview_says_what_changes_month(casa: Casa, before_planning: dict) 
                 "spent_on": "2026-11-28",
                 "amount": 90_000,
                 "name": "Regalos",
+                "from_period": "2026-12",
+                "to_period": "2026-11",
             }
         ],
         "moving_withdrawals": 0,
@@ -272,3 +278,69 @@ def test_another_space_cannot_be_changed(
     )
 
     assert response.status_code == 404
+
+
+# --- Gastos registrados antes de poner el día de pago ---
+
+
+@pytest.fixture
+def legacy(client: TestClient, login: Login, monkeypatch: pytest.MonkeyPatch) -> Casa:
+    """Gastos registrados con el mes calendario (día de pago 1), como los que
+    había al desplegar la 0010; después se pone el día de pago 26."""
+    monkeypatch.setattr(dates, "now", lambda: NOVEMBER_30)
+    casa = Casa(client, login("ana@example.com"))
+    casa.client.patch(casa.url, json={"cycle_day": 1}, headers=casa.headers)
+    for day in ("2026-10-20", "2026-10-27", "2026-11-26", "2026-11-27", "2026-11-28"):
+        casa.expense(day, 1_000, description=day)
+    casa.client.patch(casa.url, json={"cycle_day": 26}, headers=casa.headers)
+    return casa
+
+
+def test_choosing_a_start_places_older_expenses_by_their_date(legacy: Casa) -> None:
+    preview = legacy.get("months/2026-12/start-preview", starts_on="2026-11-28")
+
+    assert [
+        (row["spent_on"], row["from_period"], row["to_period"])
+        for row in preview.json()["moving"]
+    ] == [
+        ("2026-10-27", "2026-10", "2026-11"),
+        ("2026-11-28", "2026-11", "2026-12"),
+    ]
+
+    response = legacy.start("2026-12", "2026-11-28")
+
+    assert response.json()["moved"] == 2
+    # Octubre empieza el 26 de septiembre: el 20 de octubre sigue allí.
+    assert legacy.listed("2026-10") == ["2026-10-20"]
+    assert legacy.listed("2026-11") == ["2026-11-27", "2026-11-26", "2026-10-27"]
+    assert legacy.listed("2026-12") == ["2026-11-28"]
+
+
+def test_the_pay_day_itself_can_be_saved_to_place_them(legacy: Casa) -> None:
+    # Sin cambiar la fecha sugerida (26 nov), guardar solo acomoda.
+    response = legacy.start("2026-12", "2026-11-26")
+
+    assert response.json()["moved"] == 4
+    assert response.json()["month"]["chosen"] is False
+    assert legacy.listed("2026-11") == ["2026-10-27"]
+    assert legacy.listed("2026-12") == ["2026-11-28", "2026-11-27", "2026-11-26"]
+    # Ya está todo en su sitio: no queda nada por mover.
+    preview = legacy.get("months/2026-12/start-preview", starts_on="2026-11-26")
+    assert preview.json()["moving"] == []
+
+
+def test_a_withdrawal_can_move_where_there_is_room(casa: Casa) -> None:
+    casa.item("2026-11", "Ahorro", 100_000, "Ahorro")
+    casa.item("2026-12", "Ahorro", 100_000, "Ahorro")
+    casa.client.post(
+        f"{casa.url}/savings-withdrawals",
+        json={"amount": 50_000, "spent_on": "2026-11-27"},
+        headers=casa.headers,
+    )
+
+    response = casa.start("2026-12", "2026-11-30")
+
+    assert response.status_code == 200
+    assert response.json()["moved"] == 1
+    november = casa.get("summary", period="2026-11").json()
+    assert november["total"]["withdrawn"] == 50_000
