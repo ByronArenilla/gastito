@@ -1793,6 +1793,10 @@ dialog::backdrop {
   border-radius: var(--radius);
 }
 
+.month-start__group {
+  font-weight: 600;
+}
+
 .month-start__list {
   margin: 0;
   padding: 0;
