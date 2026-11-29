@@ -12,6 +12,9 @@ function clean(kind, row) {
   if (kind === "item") values.categoryId = row.categoryId ? Number(row.categoryId) : null;
   // La quincena solo viene si el espacio planea por quincenas.
   if (row.half !== undefined) values.half = Number(row.half);
+  // La persona solo viene si el espacio tiene más de un miembro (spec 035);
+  // vacía es compartido.
+  if (row.assigneeId !== undefined) values.assigneeId = row.assigneeId ? Number(row.assigneeId) : null;
   return values;
 }
 
@@ -24,8 +27,9 @@ function missingOf(kind, values) {
 }
 
 /** `kind` es "item" (rubro) o "income" (ingreso). `original` es `null` en un
- * renglón nuevo, o `{ id, name, categoryId, amount, half }` en uno guardado.
- * `row.half` (1 o 2) solo llega si el espacio planea por quincenas. */
+ * renglón nuevo, o `{ id, name, categoryId, amount, half, assigneeId }` en
+ * uno guardado. `row.half` (1 o 2) solo llega si el espacio planea por
+ * quincenas, y `row.assigneeId` si tiene más de un miembro. */
 export function rowRequest(kind, original, row, period) {
   const values = clean(kind, row);
   const missing = missingOf(kind, values);
@@ -38,6 +42,7 @@ export function rowRequest(kind, original, row, period) {
     const body = { period, name: values.name, amount: values.amount };
     if (kind === "item") body.category_id = values.categoryId;
     if (values.half !== undefined) body.half = values.half;
+    if (values.assigneeId) body.assignee_id = values.assigneeId;
     return { action: "create", body: orderedBody(kind, body), missing: [] };
   }
 
@@ -50,6 +55,9 @@ export function rowRequest(kind, original, row, period) {
   }
   if (values.amount !== original.amount) body.amount = values.amount;
   if (values.half !== undefined && values.half !== (original.half ?? 1)) body.half = values.half;
+  if (values.assigneeId !== undefined && values.assigneeId !== (original.assigneeId ?? null)) {
+    body.assignee_id = values.assigneeId;
+  }
   if (!Object.keys(body).length) return NOTHING;
   return { action: "update", body, missing: [] };
 }
@@ -58,6 +66,7 @@ function orderedBody(kind, body) {
   const { period, name, amount } = body;
   const ordered = kind === "item" ? { period, name, category_id: body.category_id, amount } : { period, name, amount };
   if (body.half !== undefined) ordered.half = body.half;
+  if (body.assignee_id !== undefined) ordered.assignee_id = body.assignee_id;
   return ordered;
 }
 

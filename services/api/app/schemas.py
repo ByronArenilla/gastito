@@ -136,6 +136,17 @@ class SpaceOut(BaseModel):
     second_half_day: int | None = None
 
 
+class MemberOut(BaseModel):
+    """Una persona del espacio (spec 035): un miembro o alguien que lo fue y
+    todavía tiene rubros, ingresos, gastos o retiros en él."""
+
+    id: int
+    # Nulo en una cuenta anterior a la spec 031 que aún no lo escribió.
+    name: str | None
+    # Falso si ya salió del espacio: no se le asignan rubros nuevos.
+    current: bool
+
+
 class MonthOut(BaseModel):
     """Cuándo empieza y termina un mes del espacio."""
 
@@ -734,6 +745,9 @@ class BudgetItemIn(BaseModel):
     category_id: StrictInt
     amount: Amount
     half: Half = 1
+    # Spec 035: la persona del espacio a la que se asigna; sin ella, el rubro
+    # es compartido. Que sea miembro lo comprueba la ruta.
+    assignee_id: StrictInt | None = None
 
 
 class BudgetItemPatch(BaseModel):
@@ -742,6 +756,8 @@ class BudgetItemPatch(BaseModel):
     category_id: StrictInt | None = None
     amount: Amount | None = None
     half: Half | None = None
+    # Aquí `null` sí vale: vuelve el rubro compartido.
+    assignee_id: StrictInt | None = None
 
     _no_period = model_validator(mode="before")(reject_period_change)
     _no_nulls = field_validator("name", "category_id", "amount", "half", mode="before")(
@@ -758,6 +774,7 @@ class BudgetItemOut(BaseModel):
     category_id: int
     amount: int
     half: int = 1
+    assignee_id: int | None = None
 
 
 class IncomeIn(BaseModel):
@@ -765,12 +782,15 @@ class IncomeIn(BaseModel):
     name: IncomeName
     amount: Amount
     half: Half = 1
+    # Spec 035: quien aporta el ingreso, como en los rubros.
+    assignee_id: StrictInt | None = None
 
 
 class IncomePatch(BaseModel):
     name: IncomeName | None = None
     amount: Amount | None = None
     half: Half | None = None
+    assignee_id: StrictInt | None = None
 
     _no_period = model_validator(mode="before")(reject_period_change)
     _no_nulls = field_validator("name", "amount", "half", mode="before")(reject_nulls)
@@ -784,6 +804,7 @@ class IncomeOut(BaseModel):
     name: str
     amount: int
     half: int = 1
+    assignee_id: int | None = None
 
 
 class PlanCopyIn(BaseModel):
@@ -802,6 +823,8 @@ class IncomeSummaryOut(BaseModel):
     name: str
     amount: int
     half: int = 1
+    # Spec 035: nula si es compartido.
+    assignee_id: int | None = None
 
 
 class ItemSummaryOut(BaseModel):
@@ -813,6 +836,8 @@ class ItemSummaryOut(BaseModel):
     # Negativo si se excedió.
     remaining: int
     half: int = 1
+    # Spec 035: nula si es compartido.
+    assignee_id: int | None = None
 
 
 class CategorySummaryOut(BaseModel):

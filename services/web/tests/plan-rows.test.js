@@ -192,3 +192,39 @@ test("lo que sobra de la primera quincena pasa a la segunda", () => {
     { half: 2, left: 200000 },
   ]);
 });
+
+// --- Persona del rubro o del ingreso (spec 035) ---
+
+test("con varios miembros, un renglón nuevo lleva su persona si se eligió", () => {
+  const row = { name: "Gimnasio", categoryId: "3", amount: "120.000", assigneeId: "2" };
+
+  assert.deepEqual(rowRequest("item", null, row, "2026-12").body, {
+    period: "2026-12",
+    name: "Gimnasio",
+    category_id: 3,
+    amount: 120000,
+    assignee_id: 2,
+  });
+  // Sin persona es compartido: no se envía.
+  assert.equal("assignee_id" in rowRequest("item", null, { ...row, assigneeId: "" }, "2026-12").body, false);
+  assert.deepEqual(
+    rowRequest("income", null, { name: "Salario", amount: "2.400.000", assigneeId: "2" }, "2026-12").body,
+    { period: "2026-12", name: "Salario", amount: 2400000, assignee_id: 2 },
+  );
+});
+
+test("cambiar la persona de un renglón guardado, o volverlo compartido", () => {
+  const saved = { id: 7, name: "Gimnasio", categoryId: 3, amount: 120000, assigneeId: 2 };
+  const row = { name: "Gimnasio", categoryId: "3", amount: "120.000" };
+
+  assert.deepEqual(rowRequest("item", saved, { ...row, assigneeId: "1" }, "2026-12").body, { assignee_id: 1 });
+  assert.deepEqual(rowRequest("item", saved, { ...row, assigneeId: "" }, "2026-12").body, { assignee_id: null });
+  assert.equal(rowRequest("item", saved, { ...row, assigneeId: "2" }, "2026-12").action, "none");
+  // Un espacio de un solo miembro no manda la persona: no la toca.
+  assert.equal(rowRequest("item", saved, row, "2026-12").action, "none");
+});
+
+test("elegir solo la persona en un renglón nuevo no lo vuelve a medias", () => {
+  assert.equal(rowRequest("item", null, { name: "", categoryId: "", amount: "", assigneeId: "2" }, "2026-12").action, "none");
+  assert.deepEqual(rowRequest("item", null, { name: "", categoryId: "", amount: "", assigneeId: "2" }, "2026-12").missing, []);
+});

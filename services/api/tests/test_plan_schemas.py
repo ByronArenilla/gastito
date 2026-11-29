@@ -214,6 +214,7 @@ def test_outputs_show_the_period_as_a_month() -> None:
         "category_id": 2,
         "amount": 800000,
         "half": 1,
+        "assignee_id": None,
     }
     assert income.model_dump() == {
         "id": 1,
@@ -221,4 +222,5 @@ def test_outputs_show_the_period_as_a_month() -> None:
         "name": "Salario",
         "amount": 5000000,
         "half": 1,
+        "assignee_id": None,
     }

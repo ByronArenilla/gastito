@@ -222,11 +222,12 @@ function refreshVerification() {
 }
 
 /** Pasa a otro espacio desde el perfil y vuelve a pintar la pantalla.
- * Lo escrito en Registrar y el mes elegido eran del espacio anterior; un
- * gasto, una tarjeta o una compra abiertos también, así que de ahí se sale. */
+ * Lo escrito en Registrar, el mes elegido y los filtros (spec 035) eran del
+ * espacio anterior; un gasto, una tarjeta o una compra abiertos también, así
+ * que de ahí se sale. */
 function switchSpace(space) {
   app.useSpace(space);
-  for (const key of ["record", "period", "withdrawal"]) drafts.clear(key);
+  for (const key of ["record", "period", "withdrawal", "expenses-filters", "month-filters"]) drafts.clear(key);
   const route = matchRoute(location.pathname, { width: window.innerWidth });
   if (Object.keys(route.params ?? {}).length) navigate(app.home(), { replace: true });
   else render();

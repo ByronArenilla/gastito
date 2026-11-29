@@ -181,6 +181,7 @@ def test_the_summary_of_the_month(
             "name": "Salario",
             "amount": 5_000_000,
             "half": 1,
+            "assignee_id": None,
         }
     ]
     assert summary["budget_items"] == [
@@ -192,6 +193,7 @@ def test_the_summary_of_the_month(
             "spent": 1_500_000,
             "remaining": 0,
             "half": 1,
+            "assignee_id": None,
         },
         {
             "id": november["mercado"].id,
@@ -201,6 +203,7 @@ def test_the_summary_of_the_month(
             "spent": 812_000,
             "remaining": -12_000,
             "half": 1,
+            "assignee_id": None,
         },
     ]
     assert summary["categories"] == [

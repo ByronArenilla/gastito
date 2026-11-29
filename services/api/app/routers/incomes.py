@@ -19,6 +19,7 @@ from app.db import get_db
 from app.deps import member_space
 from app.models import Income, Space
 from app.plan import stored_name
+from app.routers.budget_items import usable_assignee
 from app.schemas import IncomeIn, IncomeOut, IncomePatch
 
 router = APIRouter(prefix="/spaces/{space_id}/incomes", tags=["incomes"])
@@ -66,6 +67,7 @@ def create_income(
     db: Annotated[Session, Depends(get_db)],
 ) -> IncomeOut:
     """Crea un ingreso en el mes `period`; cualquier miembro puede (RF-10)."""
+    usable_assignee(db, space.id, data.assignee_id)
     period_start, _ = dates.period_bounds(data.period or space.cycle.current())
     if stored := stored_name(db, Income, space.id, period_start, data.name):
         raise duplicate(stored, period_start)
@@ -76,6 +78,7 @@ def create_income(
         name=data.name,
         amount=data.amount,
         half=data.half,
+        assignee_id=data.assignee_id,
     )
     db.add(income)
     commit_or_duplicate(db, income, data.name)
@@ -101,6 +104,8 @@ def update_income(
         )
     ):
         raise duplicate(stored, income.period_start)
+    if "assignee_id" in changes:
+        usable_assignee(db, income.space_id, changes["assignee_id"], income.assignee_id)
 
     for field, value in changes.items():
         setattr(income, field, value)

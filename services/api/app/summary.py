@@ -220,7 +220,11 @@ def build_summary(db: Session, space_id: int, period: str) -> SummaryOut:
 
     incomes = [
         IncomeSummaryOut(
-            id=income.id, name=income.name, amount=income.amount, half=income.half
+            id=income.id,
+            name=income.name,
+            amount=income.amount,
+            half=income.half,
+            assignee_id=income.assignee_id,
         )
         for income in db.scalars(
             select(Income)
@@ -251,6 +255,7 @@ def build_summary(db: Session, space_id: int, period: str) -> SummaryOut:
                 spent=spent_item,
                 remaining=item.amount - spent_item,
                 half=item.half,
+                assignee_id=item.assignee_id,
             )
         )
     for category_id, saved in saved_categories.items():

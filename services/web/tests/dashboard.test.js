@@ -225,7 +225,10 @@ test("cada rubro trae sus gastos del mes, con el detalle si lo tienen", () => {
   const { categories } = buildDashboard(november(), EXPENSES);
   const items = Object.fromEntries(categories.flatMap((c) => c.items).map((i) => [i.name, i]));
 
-  assert.deepEqual(items.Mercado.expenses, [
+  // Solo lo que se muestra; los datos para los filtros (spec 035) se prueban
+  // en filters.test.js.
+  const shown = ({ id, day, detail, amount }) => ({ id, day, detail, amount });
+  assert.deepEqual(items.Mercado.expenses.map(shown), [
     { id: 21, day: "2026-11-10", detail: "Fruver", amount: 320000 },
     { id: 20, day: "2026-11-03", detail: "", amount: 200000 },
   ]);
@@ -239,7 +242,8 @@ test("fuera del plan: los gastos sin rubro del mes, con su total y lo sin asigna
 
   assert.equal(unplanned.spent, 120000);
   assert.equal(unplanned.assigned, 2688660);
-  assert.deepEqual(unplanned.rows, [
+  const shown = ({ id, name, category, day, amount }) => ({ id, name, category, day, amount });
+  assert.deepEqual(unplanned.rows.map(shown), [
     { id: 22, name: "Domicilio pizza", category: "Comida", day: "2026-11-09", amount: 75000 },
     // Sin descripción, el nombre es la categoría.
     { id: 23, name: "Comida", category: "Comida", day: "2026-11-04", amount: 45000 },

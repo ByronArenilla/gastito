@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import dates
+from app.members import current_member_ids
 from app.models import BudgetItem, Category, Income, category_key
 from app.schemas import SkippedItemOut
 
@@ -98,6 +99,12 @@ def copy_previous_plan(db: Session, space_id: int, period: str) -> list[SkippedI
     ]
     if not kept and not incomes:
         raise NothingToCopy
+    # La persona se copia solo si sigue en el espacio: a quien salió no se le
+    # asignan rubros nuevos, y su fila copiada queda compartida (spec 035).
+    members = current_member_ids(db, space_id)
+
+    def assignee(row: BudgetItem | Income) -> int | None:
+        return row.assignee_id if row.assignee_id in members else None
 
     db.add_all(
         BudgetItem(
@@ -107,6 +114,7 @@ def copy_previous_plan(db: Session, space_id: int, period: str) -> list[SkippedI
             category_id=item.category_id,
             amount=item.amount,
             half=item.half,
+            assignee_id=assignee(item),
         )
         for item in kept
     )
@@ -117,6 +125,7 @@ def copy_previous_plan(db: Session, space_id: int, period: str) -> list[SkippedI
             name=income.name,
             amount=income.amount,
             half=income.half,
+            assignee_id=assignee(income),
         )
         for income in incomes
     )

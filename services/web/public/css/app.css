@@ -2833,3 +2833,118 @@ dialog::backdrop {
   background: var(--field);
   box-shadow: inset 3px 0 0 var(--red);
 }
+
+/* --- Personas y filtros (spec 035) --- */
+
+/* La barra de filtros de Gastos y del Mes: la persona en fichas, el botón
+   "Filtros" con su panel y una ficha por filtro puesto. */
+.filters {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.filters__people {
+  padding: 0;
+}
+
+.filters__people button {
+  padding: 0 var(--space-3);
+  font-family: var(--font-text);
+}
+
+.filters__panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border: var(--rule-width) solid var(--rule-strong);
+  border-radius: var(--radius);
+}
+
+.filters__panel[hidden] {
+  display: none;
+}
+
+.filters__panel .field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* Un filtro puesto: se quita tocándolo. */
+.filter-chip {
+  min-height: var(--touch);
+  padding: 0 var(--space-3);
+  border: var(--rule-width) solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--field);
+  color: var(--ink);
+}
+
+/* Lo que suman las filas que dejan los filtros en el Mes. */
+.filtered {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-top: var(--rule-width) solid var(--ink);
+  border-bottom: var(--rule-width) solid var(--ink);
+}
+
+.filtered__row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-3);
+}
+
+/* La persona de un rubro en el Mes: un rótulo junto al nombre. */
+.person-tag {
+  margin-left: var(--space-2);
+  font-family: var(--font-figures);
+  font-size: var(--size-label);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Planear con varios miembros: cada renglón lleva su persona antes del
+   monto. */
+.plan-rows > .plan-row.plan-row--people {
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1.4fr) minmax(0, 1.5fr) minmax(0, 1.2fr) auto var(--touch);
+}
+
+.plan-rows > .plan-row.plan-row--halves.plan-row--people {
+  grid-template-columns:
+    minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 1.5fr) minmax(0, 1.2fr)
+    auto var(--touch);
+}
+
+.plan-rows > .plan-row.plan-row--income.plan-row--people {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1.5fr) minmax(0, 1.2fr) auto var(--touch);
+}
+
+.plan-rows > .plan-row.plan-row--income.plan-row--halves.plan-row--people {
+  grid-template-columns: minmax(0, 2.6fr) minmax(0, 1.4fr) minmax(0, 1.5fr) minmax(0, 1.2fr) auto var(--touch);
+}
+
+@media (max-width: 639px) {
+  /* En el celular la persona va sola en su renglón, debajo del nombre; el
+     resto queda como sin personas. */
+  .plan-rows > .plan-row.plan-row--people {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+
+  .plan-rows > .plan-row.plan-row--income.plan-row--people {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .plan-rows > .plan-row.plan-row--income.plan-row--halves.plan-row--people {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+
+  .plan-row--people .plan-row__name {
+    order: -2;
+  }
+
+  .plan-row--people .plan-row__person {
+    order: -1;
+    grid-column: 1 / -1;
+  }
+}

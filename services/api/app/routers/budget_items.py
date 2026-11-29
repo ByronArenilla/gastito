@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app import dates
 from app.db import get_db
 from app.deps import member_space
+from app.members import NotAMember, check_assignee
 from app.models import BudgetItem, Expense, Space
 from app.plan import stored_name
 from app.routers.categories import usable_category
@@ -59,6 +60,24 @@ def space_item(
     return item
 
 
+NOT_A_MEMBER = HTTPException(
+    status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "La persona elegida no es miembro de este espacio.",
+)
+
+
+def usable_assignee(
+    db: Session, space_id: int, assignee_id: int | None, current: int | None = None
+) -> None:
+    """La persona de un rubro o un ingreso es un miembro del espacio, o
+    ninguna (spec 035). Una de otro espacio responde igual que una que no
+    existe."""
+    try:
+        check_assignee(db, space_id, assignee_id, current)
+    except NotAMember:
+        raise NOT_A_MEMBER from None
+
+
 def check_savings(db: Session, item: BudgetItem, after: dict | None) -> None:
     """Lo apartado en Ahorro no puede quedar por debajo de lo retirado en su
     mes (spec 013, RF-34). `after` son los valores nuevos; `None`, borrar."""
@@ -88,6 +107,7 @@ def create_budget_item(
     """Crea un rubro en el mes `period`; cualquier miembro puede (RF-1). La
     categoría debe ser del espacio y estar activa (RF-5, RF-41)."""
     usable_category(db, space.id, data.category_id)
+    usable_assignee(db, space.id, data.assignee_id)
     # El día 1 del mes: `period` ya viene validado por `BudgetItemIn`; sin él,
     # el mes actual con el día de pago del espacio.
     period_start, _ = dates.period_bounds(data.period or space.cycle.current())
@@ -101,6 +121,7 @@ def create_budget_item(
         category_id=data.category_id,
         amount=data.amount,
         half=data.half,
+        assignee_id=data.assignee_id,
     )
     db.add(item)
     commit_or_duplicate(db, item, data.name)
@@ -136,6 +157,8 @@ def update_budget_item(
     new_category = changes.get("category_id", item.category_id)
     if new_category != item.category_id:
         usable_category(db, item.space_id, new_category)
+    if "assignee_id" in changes:
+        usable_assignee(db, item.space_id, changes["assignee_id"], item.assignee_id)
     check_savings(db, item, changes)
     if new_category != item.category_id:
         # Por `budget_item_id` y `space_id`: nunca toca gastos de otro espacio.

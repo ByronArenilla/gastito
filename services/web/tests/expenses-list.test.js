@@ -133,3 +133,19 @@ test("un retiro se describe con su nota y quién lo registró", () => {
     meta: "Ahorro",
   });
 });
+
+// --- Quién lo registró, por su nombre (spec 035) ---
+
+test("con las personas del espacio, dice quién lo registró", async () => {
+  const { peopleOf } = await import("../public/js/filters.js");
+  const people = peopleOf([
+    { id: 1, name: "Byron", current: true },
+    { id: 2, name: "Ana", current: false },
+  ]);
+  const names = { items: new Map(), categories: new Map([[5, "Comida"]]), cards: new Map(), people };
+  const expense = { category_id: 5, budget_item_id: null, description: "Almuerzo", payment_type: "debit", created_by: 2 };
+
+  assert.equal(describeExpense(expense, names, 1).meta, "Comida · Débito · registró Ana");
+  assert.equal(describeExpense({ ...expense, created_by: 1 }, names, 1).meta, "Comida · Débito");
+  assert.equal(describeWithdrawal({ created_by: 2, description: null }, 1, names).meta, "Ahorro · registró Ana");
+});
