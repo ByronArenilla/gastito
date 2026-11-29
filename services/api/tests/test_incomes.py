@@ -51,6 +51,7 @@ def test_creating_an_income_returns_it(client: TestClient, ana) -> None:
         "name": "Salario",
         "amount": 5000000,
         "half": 1,
+        "assignee_id": None,
     }
 
 

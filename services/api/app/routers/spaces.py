@@ -14,10 +14,17 @@ from sqlalchemy.sql.selectable import ScalarSelect
 from app import dates
 from app.db import get_db
 from app.deps import current_user, member_space, verified_user
+from app.members import space_people
 from app.models import Membership, Space, User
 from app.routers.categories import add_default_categories
 from app.routers.invitations import issue_invitation
-from app.schemas import InvitationOut, SpaceCyclePatch, SpaceIn, SpaceOut
+from app.schemas import (
+    InvitationOut,
+    MemberOut,
+    SpaceCyclePatch,
+    SpaceIn,
+    SpaceOut,
+)
 
 ONLY_SPACE = "No puedes salir de tu único espacio: necesitas al menos uno."
 ONLY_SPACE_DELETE = "No puedes borrar tu único espacio: necesitas al menos uno."
@@ -116,6 +123,17 @@ def create_space_invitation(
     """Enlace para unirse a este espacio; solo lo emite un miembro (RF-15)
     que haya confirmado su correo (spec 032, RF-8)."""
     return issue_invitation(db, user.id, space.id)
+
+
+@router.get("/{space_id}/members")
+def list_members(
+    space: Annotated[Space, Depends(member_space)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[MemberOut]:
+    """Las personas del espacio (spec 035): sus miembros y quienes salieron
+    pero siguen nombrados en sus datos, con `current` en falso. Sin correos:
+    el nombre basta para etiquetar y filtrar."""
+    return space_people(db, space.id)
 
 
 @router.delete("/{space_id}/members/me", status_code=status.HTTP_204_NO_CONTENT)

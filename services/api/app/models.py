@@ -405,6 +405,12 @@ class BudgetItem(Base):
     # Quincena del rubro (1 o 2). Solo cuenta si el espacio planea por
     # quincenas; si no, es 1 y nadie la mira.
     half: Mapped[int] = mapped_column(SmallInteger, default=1, server_default="1")
+    # Persona del espacio a la que se asigna el rubro (spec 035); nula si es
+    # compartido. Sin `ondelete`: salir del espacio solo borra la membresía, y
+    # el rubro conserva su persona (decisión 4).
+    assignee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="fk_budget_items_assignee_id")
+    )
 
     @validates("name")
     def _fill_name_key(self, _key: str, name: str) -> str:
@@ -434,6 +440,10 @@ class Income(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
     # Quincena en que llega el ingreso, como en los rubros.
     half: Mapped[int] = mapped_column(SmallInteger, default=1, server_default="1")
+    # Persona que aporta el ingreso, como en los rubros (spec 035).
+    assignee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="fk_incomes_assignee_id")
+    )
 
     @validates("name")
     def _fill_name_key(self, _key: str, name: str) -> str:

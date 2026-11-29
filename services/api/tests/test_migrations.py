@@ -24,7 +24,7 @@ from app.db import (
 from app.models import Base
 from tests import old_schemas
 
-HEAD = "0010"
+HEAD = "0011"
 
 
 @pytest.fixture
@@ -608,4 +608,45 @@ def test_the_0010_keeps_every_expense_in_the_month_it_counted(
     assert rows(
         file_engine, "SELECT DISTINCT cycle_day, second_half_day FROM spaces"
     ) == [(1, None)]
+    assert schema_diff(file_engine) == []
+
+
+# --- Persona de los rubros y los ingresos (0011) ---
+
+
+def test_the_0011_leaves_every_item_and_income_shared(file_engine: Engine) -> None:
+    # Filas puestas ya en la 0010: `migrate_to` no apaga las claves foráneas
+    # como `run_migrations`, y copiar `spaces` en la 0010 borraría en cascada
+    # lo que se pusiera antes.
+    migrate_to(file_engine, "0010")
+    execute(
+        file_engine,
+        old_schemas.BASE_ROWS[:3]
+        + [
+            "INSERT INTO categories (id, space_id, name, name_key, created_at)"
+            " VALUES (1, 1, 'Comida', 'comida', '2026-11-01 00:00:00')",
+            "INSERT INTO incomes (id, space_id, period_start, name, name_key,"
+            " amount, created_at, half)"
+            " VALUES (1, 1, '2026-11-01', 'Salario', 'salario', 3200000,"
+            " '2026-11-01 00:00:00', 1)",
+            "INSERT INTO budget_items (id, space_id, period_start, name, name_key,"
+            " category_id, amount, created_at, half)"
+            " VALUES (1, 1, '2026-11-01', 'Mercado', 'mercado', 1, 800000,"
+            " '2026-11-01 00:00:00', 1)",
+        ],
+    )
+    before = {
+        table: rows(file_engine, f"SELECT id, name, amount FROM {table} ORDER BY id")
+        for table in ("budget_items", "incomes")
+    }
+    assert all(before.values()), "Hacen falta filas en las dos tablas."
+
+    run_migrations(file_engine)
+
+    for table in ("budget_items", "incomes"):
+        query = f"SELECT id, name, amount, assignee_id FROM {table} ORDER BY id"
+        after = rows(file_engine, query)
+        assert [row[:3] for row in after] == before[table]
+        assert all(row[3] is None for row in after)
+    assert version(file_engine) == HEAD
     assert schema_diff(file_engine) == []
