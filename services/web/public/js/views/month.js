@@ -25,7 +25,9 @@ import {
   rowRequest,
   statementRequest,
 } from "../plan-rows.js";
+import { MONTH_FIELDS, blankFilters, filterBoard, monthOptions, peopleOf } from "../filters.js";
 import { isSavingsName } from "../withdrawals.js";
+import { filterBar } from "./filter-bar.js";
 import { OFFLINE_SAVE } from "./form.js";
 import { monthTabs } from "./month-tabs.js";
 
@@ -199,7 +201,14 @@ function itemStatus(item) {
 /** Un rubro con su medidor (RF-15). Si tiene gastos en el mes es un botón
  * que los despliega ahí mismo (RF-16): fecha, detalle y monto. Todo va en
  * `<span>`, que es lo que un `<button>` admite dentro. */
-function itemRow(item) {
+function itemRow(item, people) {
+  // Spec 035: con varios miembros, el nombre de la persona del rubro.
+  const name = h(
+    "span",
+    {},
+    item.name,
+    people?.shared && item.assigneeId !== null && h("span", { class: "person-tag" }, people.nameOf(item.assigneeId)),
+  );
   const meter = h(
     "span",
     { class: item.status === "over" ? "item__meter meter meter--over" : "item__meter meter", "aria-hidden": "true" },
@@ -211,7 +220,7 @@ function itemRow(item) {
     return h(
       "div",
       { class: "item" },
-      h("span", {}, item.name),
+      name,
       itemStatus(item),
       meter,
       h("span", { class: "item__note" }, spent),
@@ -246,7 +255,7 @@ function itemRow(item) {
         more.textContent = open ? "ocultar" : `ver ${noun}`;
       },
     },
-    h("span", {}, item.name),
+    name,
     itemStatus(item),
     meter,
     h("span", { class: "item__note" }, spent, more),
@@ -255,7 +264,7 @@ function itemRow(item) {
 }
 
 /** Una categoría es solo el rótulo que agrupa sus rubros (decisión 3). */
-function categoryBlock(category) {
+function categoryBlock(category, people) {
   return h(
     "section",
     { class: "category", "aria-label": category.name },
@@ -269,7 +278,7 @@ function categoryBlock(category) {
         category.deleted && h("span", { class: "muted" }, " · eliminada"),
       ),
     ),
-    category.items.map(itemRow),
+    category.items.map((item) => itemRow(item, people)),
     // Lo retirado del ahorro en el mes (spec 013, RF-36).
     category.withdrawn > 0 &&
       h(
@@ -283,14 +292,17 @@ function categoryBlock(category) {
 
 /** "En el plan" (RF-14): los rubros por categoría. Las deudas de tarjetas
  * también son del plan (decisión 6), pero se listan abajo, en Tarjetas. */
-function planSection(board) {
-  if (!board.categories.length && !board.totals.debts) return null;
+function planSection(board, people, filtered = null) {
+  const categories = filtered ? filtered.categories : board.categories;
+  if (!filtered && !categories.length && !board.totals.debts) return null;
   return h(
     "section",
     { "aria-label": "En el plan" },
     h("div", { class: "section-head" }, h("h2", {}, "En el plan")),
-    board.categories.map(categoryBlock),
-    board.totals.debts > 0 &&
+    filtered && !categories.length && h("p", { class: "empty" }, "No hay rubros con estos filtros."),
+    categories.map((category) => categoryBlock(category, people)),
+    !filtered &&
+      board.totals.debts > 0 &&
       h(
         "p",
         { class: "section-note muted" },
@@ -301,9 +313,13 @@ function planSection(board) {
 
 /** "Fuera del plan" (RF-17, RF-18): los gastos sin rubro, que salen de lo que
  * quedó sin asignar. */
-function unplannedSection(board) {
-  const { unplanned } = board;
+function unplannedSection(board, filtered = null) {
+  const unplanned = filtered ? filtered.unplanned : board.unplanned;
   if (!unplanned) return null;
+  // Con filtros, la cifra es lo que suman las filas a la vista.
+  const figure = filtered
+    ? formatNumber(filtered.subtotal.unplanned)
+    : `${formatNumber(unplanned.spent)} de ${formatNumber(Math.max(unplanned.assigned, 0))}`;
   return h(
     "section",
     { "aria-label": "Fuera del plan" },
@@ -311,11 +327,7 @@ function unplannedSection(board) {
       "div",
       { class: "section-head" },
       h("h2", {}, "Fuera del plan"),
-      h(
-        "span",
-        { class: "figure muted" },
-        `${formatNumber(unplanned.spent)} de ${formatNumber(Math.max(unplanned.assigned, 0))}`,
-      ),
+      h("span", { class: "figure muted" }, figure),
     ),
     h("p", { class: "section-note muted" }, "Gastos sin rubro: salen de lo que quedó sin asignar."),
     unplanned.rows.length
@@ -336,14 +348,21 @@ function unplannedSection(board) {
             ),
           ),
         )
-      : h("p", { class: "empty" }, `No hay gastos fuera del plan en ${monthName(board.period)}.`),
+      : h(
+          "p",
+          { class: "empty" },
+          filtered
+            ? "No hay gastos fuera del plan con estos filtros."
+            : `No hay gastos fuera del plan en ${monthName(board.period)}.`,
+        ),
   );
 }
 
 /** Las tarjetas del mes con lo que hay que pagarles (RF-9). Una archivada
  * enlaza igual a su estado (decisión 18). */
-function cardsBlock(board, dueDays) {
-  if (!board.cards.length) return null;
+function cardsBlock(board, dueDays, filtered = null) {
+  const shown = filtered ? filtered.cards : board.cards;
+  if (!shown.length) return null;
   const month = monthName(board.period);
   return h(
     "section",
@@ -354,7 +373,7 @@ function cardsBlock(board, dueDays) {
       h("h3", { class: "label" }, "Tarjetas"),
       h("span", { class: "figure muted" }, `a pagar en ${month}`),
     ),
-    board.cards.map((card) => {
+    shown.map((card) => {
       const parts = [
         card.deleted ? "eliminada" : dueDays.has(card.id) && `paga el ${dueDays.get(card.id)}`,
         card.hasStatement ? "extracto real" : "estimado",
@@ -373,15 +392,46 @@ function cardsBlock(board, dueDays) {
       "div",
       { class: "total" },
       h("span", {}, "A pagar a tarjetas"),
-      h("span", { class: "figure" }, formatPesos(board.totals.cardsToPay)),
+      h(
+        "span",
+        { class: "figure" },
+        formatPesos(filtered ? shown.reduce((total, card) => total + card.toPay, 0) : board.totals.cardsToPay),
+      ),
     ),
+  );
+}
+
+/** Lo que suman las filas que dejan los filtros (spec 035, decisión 5): la
+ * cifra principal y los anillos de arriba siguen siendo del mes completo. */
+function filteredBlock(filtered) {
+  const { subtotal } = filtered;
+  const rows = [
+    subtotal.income !== null && ["Ingresos", subtotal.income],
+    ["Planeado en estos rubros", subtotal.planned],
+    [subtotal.byPayment ? "Gastado en ellos con este pago" : "Gastado en ellos", subtotal.spent],
+    ["Queda de estos rubros", subtotal.remaining],
+    ["Fuera del plan", subtotal.unplanned],
+  ].filter(Boolean);
+  return h(
+    "section",
+    { class: "filtered", "aria-label": "Con estos filtros", "aria-live": "polite" },
+    h("h2", { class: "label" }, "Con estos filtros"),
+    rows.map(([label, amount]) =>
+      h("div", { class: "filtered__row" }, h("span", {}, label), h("span", { class: "figure" }, formatPesos(amount))),
+    ),
+    h("p", { class: "muted" }, "«Te queda este mes» y los anillos de arriba son del mes completo."),
   );
 }
 
 export async function renderMonth(main, app) {
   const base = `/spaces/${app.space.id}`;
-  const cards = await app.api.get(`${base}/cards`);
+  const [cards, members] = await Promise.all([app.api.get(`${base}/cards`), app.api.get(`${base}/members`)]);
   const dueDays = new Map(cards.map((card) => [card.id, card.due_day]));
+  const people = peopleOf(members);
+  // Los filtros duran mientras la app esté abierta (decisión 6).
+  let filters = app.drafts.get("month-filters") ?? blankFilters(MONTH_FIELDS);
+  const barState = { open: false };
+  let lastSummary = null;
 
   const title = h("h1", { "aria-live": "polite" });
   const range = h("p", { class: "month-range" });
@@ -395,6 +445,7 @@ export async function renderMonth(main, app) {
   let expenses = [];
 
   function paint(summary) {
+    lastSummary = summary;
     const board = buildDashboard(summary, expenses);
     const name = monthName(summary.period);
     title.textContent = capitalize(formatMonth(summary.period));
@@ -405,16 +456,35 @@ export async function renderMonth(main, app) {
       replace(body, emptyBlock(summary.period), cardsBlock(board, dueDays));
       return;
     }
+    const filtered = filterBoard(board, summary, filters);
+    const bar = filterBar({
+      id: "month-filters",
+      fields: MONTH_FIELDS,
+      options: monthOptions(board, summary, expenses, people),
+      filters,
+      showPerson: people.shared,
+      state: barState,
+      onChange: (changed) => {
+        filters = changed;
+        app.drafts.set("month-filters", filters);
+        paint(lastSummary);
+      },
+    });
+    // Repintar con otros filtros no saca el foco del control que se tocó.
+    const focused = body.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
     replace(
       body,
       heroBlock(board),
       halvesBlock(summary),
       bucketsBlock(board),
       h("a", { class: "button button--quiet", href: "/mes/planear" }, `Planear ${name}`),
-      planSection(board),
-      unplannedSection(board),
-      cardsBlock(board, dueDays),
+      bar,
+      filtered && filteredBlock(filtered),
+      planSection(board, people, filtered),
+      unplannedSection(board, filtered),
+      cardsBlock(board, dueDays, filtered),
     );
+    if (focused) (bar.querySelector(`[data-focus="${focused}"]`) ?? bar.querySelector('[data-focus="toggle"]'))?.focus();
   }
 
   /** Un mes sin plan: copiar el anterior o planear en blanco (RF-10). */
@@ -483,7 +553,7 @@ function capitalize(text) {
 
 // --- Planear (RF-12 a RF-18) ---
 
-const FIELD_OF = { name: "name", category_id: "categoryId", amount: "amount" };
+const FIELD_OF = { name: "name", category_id: "categoryId", amount: "amount", assignee_id: "assigneeId" };
 
 /** Cuánto dura "Guardado" junto al renglón. */
 const SAVED_SECONDS = 4;
@@ -491,7 +561,7 @@ const SAVED_SECONDS = 4;
 /** Un renglón de Planear: un `<fieldset>` que se guarda cuando el foco sale
  * de él (decisión 5). `original` es `null` en uno nuevo. */
 function planRow(ctx, kind, original, { categories = [] } = {}) {
-  const { app, base, period, pending, halves } = ctx;
+  const { app, base, period, pending, halves, people } = ctx;
   const isItem = kind === "item";
   const noun = isItem ? "Rubro" : "Ingreso";
   const legend = h("legend", { class: "sr-only" }, original ? `${noun} ${original.name}` : `${noun} nuevo`);
@@ -526,6 +596,24 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
         ),
       ),
     );
+  // Spec 035: con varios miembros, de quién es el renglón. Se ofrecen los
+  // miembros actuales; quien salió solo si el renglón ya era suyo.
+  const person =
+    people?.shared &&
+    h(
+      "select",
+      { class: "select", name: "assigneeId" },
+      h("option", { value: "" }, "Compartido"),
+      people.all
+        .filter((member) => member.current || member.id === original?.assigneeId)
+        .map((member) =>
+          h(
+            "option",
+            { value: String(member.id), selected: member.id === original?.assigneeId },
+            member.current ? people.nameOf(member.id) : `${people.nameOf(member.id)} (salió)`,
+          ),
+        ),
+    );
   const amount = h("input", {
     class: "input figure-input",
     name: "amount",
@@ -544,7 +632,7 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
   const row = h(
     "fieldset",
     {
-      class: [isItem ? "plan-row" : "plan-row plan-row--income", half && "plan-row--halves"]
+      class: [isItem ? "plan-row" : "plan-row plan-row--income", half && "plan-row--halves", person && "plan-row--people"]
         .filter(Boolean)
         .join(" "),
     },
@@ -552,6 +640,7 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
     label("Nombre", name, "plan-row__name"),
     category && label("Categoría", category),
     half && label("Quincena", half),
+    person && label("Persona", person, "plan-row__person"),
     label("Monto", amount),
     remove,
     status,
@@ -559,11 +648,12 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
   let saved = original;
   let timer = null;
 
-  const controls = () => [name, category, half, amount].filter(Boolean);
+  const controls = () => [name, category, half, person, amount].filter(Boolean);
   const values = () => ({
     name: name.value,
     categoryId: category ? category.value : undefined,
     half: half ? half.value : undefined,
+    assigneeId: person ? person.value : undefined,
     amount: amount.value,
   });
 
@@ -609,6 +699,7 @@ function planRow(ctx, kind, original, { categories = [] } = {}) {
         amount: result.amount,
         categoryId: result.category_id,
         half: result.half,
+        assigneeId: result.assignee_id ?? null,
         spent: saved?.spent ?? 0,
       };
       legend.textContent = `${noun} ${saved.name}`;
@@ -1054,10 +1145,12 @@ function monthStartBlock(app, base, period, onSaved) {
 
 export async function renderPlan(main, app) {
   const base = `/spaces/${app.space.id}`;
-  const [categories, cards] = await Promise.all([
+  const [categories, cards, members] = await Promise.all([
     app.api.get(`${base}/categories`),
     app.api.get(`${base}/cards`),
+    app.api.get(`${base}/members`),
   ]);
+  const people = peopleOf(members);
   const title = h("h1", { "aria-live": "polite" });
   const planRange = h("p", { class: "month-range" });
   // La fecha de inicio del mes que se planea; cambia con el mes.
@@ -1151,6 +1244,7 @@ export async function renderPlan(main, app) {
       pending,
       savingsIds,
       halves,
+      people,
       // Quitar un renglón puede dejar la lista sin el del "+".
       onChange: () => {
         placeAdd("income");
@@ -1187,7 +1281,14 @@ export async function renderPlan(main, app) {
       "div",
       { class: "plan-rows" },
       summary.incomes.map(
-        (row) => make("income", { id: row.id, name: row.name, amount: row.amount, half: row.half }).element,
+        (row) =>
+          make("income", {
+            id: row.id,
+            name: row.name,
+            amount: row.amount,
+            half: row.half,
+            assigneeId: row.assignee_id ?? null,
+          }).element,
       ),
     );
     const items = h(
@@ -1201,6 +1302,7 @@ export async function renderPlan(main, app) {
             categoryId: row.category_id,
             amount: row.planned,
             half: row.half,
+            assigneeId: row.assignee_id ?? null,
             spent: row.spent,
           }).element,
       ),

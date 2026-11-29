@@ -46,6 +46,8 @@ function item(row, expenses, saved) {
   return {
     id: row.id,
     name: row.name,
+    // Spec 035: la persona del rubro, o `null` si es compartido.
+    assigneeId: row.assignee_id ?? null,
     planned: row.planned,
     spent: row.spent,
     remaining: row.remaining,
@@ -58,6 +60,10 @@ function item(row, expenses, saved) {
         day: expense.spent_on,
         detail: expense.description ?? "",
         amount: expense.amount,
+        // Para los filtros del Mes (spec 035).
+        payment_type: expense.payment_type,
+        card_id: expense.card_id ?? null,
+        createdBy: expense.created_by,
       })),
   };
 }
@@ -96,8 +102,13 @@ function unplanned(summary, expenses) {
           id: expense.id,
           name: expense.description || category,
           category,
+          categoryId: expense.category_id,
           day: expense.spent_on,
           amount: expense.amount,
+          // Para los filtros del Mes (spec 035).
+          payment_type: expense.payment_type,
+          card_id: expense.card_id ?? null,
+          createdBy: expense.created_by,
         };
       }),
   };
